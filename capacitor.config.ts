@@ -4,7 +4,7 @@ const config: CapacitorConfig = {
   appId: 'com.maisvaquejada.app',
   appName: '+Vaquejada',
   webDir: 'dist',
-  bundledWebRuntime: false,
+  
   plugins: {
     CapacitorHttp: {
       enabled: true,
