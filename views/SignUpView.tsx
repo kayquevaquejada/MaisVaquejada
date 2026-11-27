@@ -26,7 +26,7 @@ const BRAZIL_DDDS = [
   { ddd: '61', state: 'DF' },
   { ddd: '62', state: 'GO' }, { ddd: '64', state: 'GO' },
   { ddd: '63', state: 'TO' },
-  { ddd: '65', state: 'MT' }, { ddd: '66', state: 'MT' },
+  { ddd: '66', state: 'MT' },
   { ddd: '67', state: 'MS' },
   { ddd: '68', state: 'AC' },
   { ddd: '69', state: 'RO' },
