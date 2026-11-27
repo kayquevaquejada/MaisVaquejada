@@ -2,7 +2,11 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
+<<<<<<< HEAD
       <module fileurl="file://$PROJECT_DIR$/.idea/MaisVaquejada.iml" filepath="$PROJECT_DIR$/.idea/MaisVaquejada.iml" />
+=======
+      <module fileurl="file://$PROJECT_DIR$/.idea/MAISvaquejada1.0 - cópia.iml" filepath="$PROJECT_DIR$/.idea/MAISvaquejada1.0 - cópia.iml" />
+>>>>>>> 08d7ddd (Atualiza número de build para 67)
     </modules>
   </component>
 </project>
