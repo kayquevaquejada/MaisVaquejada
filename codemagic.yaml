@@ -33,6 +33,8 @@ workflows:
 
       - name: Capacitor Sync
         script: |
+          export CAPACITOR_HOME=$(pwd)/.capacitor
+          mkdir -p "$CAPACITOR_HOME"
           npx cap sync ios
 
       - name: Install Pods
