@@ -137,7 +137,54 @@ export const SocialService = {
     return Object.values(grouped);
   },
 
-  // Like / Unlike
+
+  // Stories – create a new story (photo or video) and store it in Supabase Storage
+  async postStory(userId: string, photo: { path: string; format: string; type: 'image' | 'video' }) {
+    // 1️⃣ Upload the file to Supabase Storage bucket "stories"
+    const fileName = `${Date.now()}_${Math.random().toString(36).substring(2)}.${photo.format}`;
+    // Convert local file URI to Blob for upload
+    const response = await fetch(photo.path);
+    const blob = await response.blob();
+
+    const { error: uploadErr } = await supabase.storage
+      .from('stories')
+      .upload(fileName, blob, { upsert: false, cacheControl: '3600', contentType: photo.format });
+
+    if (uploadErr) {
+      console.error('Erro ao fazer upload do story', uploadErr);
+      throw new Error('Falha ao enviar a foto do story');
+    }
+
+    const { publicURL } = supabase.storage.from('stories').getPublicUrl(fileName);
+
+    const now = new Date().toISOString();
+    const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); // 24h
+
+    const { error: insertErr, data: storyData } = await supabase
+      .from('stories')
+      .insert({
+        user_id: userId,
+        media_url: publicURL,
+        media_type: photo.type,
+        created_at: now,
+        expires_at: expires,
+        // valores padrão – podem ser refinados depois
+        aspect_ratio: 1,
+        zoom: 1,
+        offset_x: 0,
+        offset_y: 0,
+        duration: 5000,
+      })
+      .single();
+
+    if (insertErr) {
+      console.error('Erro ao gravar story no banco', insertErr);
+      throw new Error('Falha ao salvar o story');
+    }
+
+    return storyData;
+  },
+
   async likePost(userId: string, postId: string) {
     const { error } = await supabase
       .from('post_likes')

@@ -1,4 +1,63 @@
-import React from 'react';
+
+import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { SocialService } from '../../services/SocialService';
+import { useToast } from '../../hooks/useToast';
+
+// Helper: capture photo/video and post as story
+
+const captureAndPostStory = async (userId: string, source: CameraSource, onSuccess: () => void) => {
+  const toast = useToast();
+  try {
+    const photo = await Camera.getPhoto({
+      resultType: CameraResultType.Uri,
+      source,
+      quality: 90,
+    });
+    if (!photo?.path) {
+      toast('Seleção cancelada');
+      return;
+    }
+    const type = photo.format?.startsWith('video') ? 'video' : 'image';
+    await SocialService.postStory(userId, {
+      path: photo.path,
+      format: photo.format,
+      type,
+    });
+    toast('Story publicado!');
+    // refresh stories in parent (onMePress triggers a refresh via useFeed)
+    onSuccess();
+  } catch (e) {
+    console.error(e);
+    toast('Não foi possível publicar o story');
+  }
+}; {
+  const toast = useToast();
+  try {
+    const photo = await Camera.getPhoto({
+      resultType: CameraResultType.Uri,
+      source,
+      quality: 90,
+    });
+    if (!photo?.path) {
+      toast('Seleção cancelada');
+      return;
+    }
+    const type = photo.format?.startsWith('video') ? 'video' : 'image';
+    await SocialService.postStory(userId, {
+      path: photo.path,
+      format: photo.format,
+      type,
+    });
+    toast('Story publicado!');
+    // Refresh stories – the parent component passes onMePress to refresh via useFeed
+    // We'll just call onMePress which now triggers a refresh in the caller.
+    // The caller (SocialFeedScreen) already refetches stories after posting.
+  } catch (e) {
+    console.error(e);
+    toast('Não foi possível publicar o story');
+  }
+};
+
 import { Story } from '../types';
 
 const MAX_STORIES_PER_USER = 5;
@@ -77,7 +136,20 @@ export const StoryBar: React.FC<StoryBarProps> = ({ stories, user, onMePress, on
   };
 
   // Clicking avatar: if has story, open viewer. If no story, open camera.
+  const toast = useToast();
+
+  // Avatar press – abre câmera e posta story
   const handleAvatarPress = () => {
+    captureAndPostStory(user?.id, CameraSource.Camera);
+  };
+
+  // "+" press – abre câmera (mesmo comportamento)
+  const handleAddPress = () => {
+    if (canAddMore) {
+      captureAndPostStory(user?.id, CameraSource.Camera);
+    }
+  };
+ {
     if (myActiveStory && myActiveStory.items && myActiveStory.items.length > 0) {
       const myIndex = stories.findIndex(s => s.id === user?.id);
       if (myIndex >= 0) {

@@ -6,6 +6,7 @@ import EventModal from '../components/EventModal';
 import CircuitPanel from '../components/CircuitPanel';
 import GuestCTA from '../components/GuestCTA';
 import { VaquejadaCalendar } from '../components/VaquejadaCalendar';
+import { shareVaquejada } from '../lib/share-vaquejada';
 import { CalendarEventsSheet } from '../components/CalendarEventsSheet';
 
 const MOCK_CIRCUITS: Circuito[] = [
@@ -205,14 +206,12 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
   };
 
   const handleShare = async (event: EventItem, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation();
-    const shareUrl = `${window.location.origin}/?event=${event.id}`;
-    if (navigator.share) {
-        await navigator.share({ title: event.title, url: shareUrl }).catch(() => {});
-    } else {
-        await navigator.clipboard.writeText(shareUrl);
-        alert('Copiado!');
+    if (e) {
+      e.stopPropagation();
+      e.preventDefault();
     }
+    // Use centralized sharing utility for consistent behavior across platforms
+    await import('../src/lib/share-vaquejada').then(mod => mod.shareVaquejada(event));
   };
 
   const filteredEvents = (events || []).filter(e => {
