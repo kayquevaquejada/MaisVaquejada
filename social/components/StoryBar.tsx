@@ -16,7 +16,8 @@ export const StoryItem: React.FC<StoryItemProps> = ({ story, isMe, showAddButton
   return (
     <div className="flex flex-col items-center gap-1.5 shrink-0">
       <div
-        onClick={onPress}
+        data-testid={`story-item-${story.id}`}
+          onClick={onPress}
         className={`relative w-[72px] h-[72px] rounded-full p-[2.5px] cursor-pointer active:scale-95 transition-transform ${
           story.hasNew ? 'bg-gradient-to-tr from-[#ECA413] via-[#8B4513] to-[#ECA413]' : 'bg-white/10'
         }`}
@@ -77,12 +78,14 @@ export const StoryBar: React.FC<StoryBarProps> = ({ stories, user, onMePress, on
 
   // Clicking avatar: if has story, open viewer. If no story, open camera.
   const handleAvatarPress = () => {
-    if (myActiveStory) {
+    if (myActiveStory && myActiveStory.items && myActiveStory.items.length > 0) {
       const myIndex = stories.findIndex(s => s.id === user?.id);
-      onStoryPress(myIndex >= 0 ? myIndex : 0);
-    } else {
-      onMePress(); // No story yet — open camera directly
+      if (myIndex >= 0) {
+        onStoryPress(myIndex);
+        return;
+      }
     }
+    onMePress(); // No story yet — open camera directly
   };
 
   // Clicking "+": always opens camera (to add another story)
@@ -103,7 +106,7 @@ export const StoryBar: React.FC<StoryBarProps> = ({ stories, user, onMePress, on
           onAddPress={handleAddPress}
           onProfilePress={() => onProfilePress(meStory.username)} 
         />
-        {stories.filter(s => s.id !== user?.id).map((story) => (
+        {stories.filter(s => s.id !== user?.id && s.items && s.items.length > 0).map((story) => (
           <StoryItem 
             key={story.id} 
             story={story} 

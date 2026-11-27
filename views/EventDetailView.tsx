@@ -72,13 +72,14 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
   const fetchPresence = async () => {
     if (!event?.id) return;
     
-    // Total count and profiles
+    // Total count and profiles - consulta real com count exato
     const { data: presences, count } = await supabase
       .from('event_presences')
-      .select('user_id, profiles(id, name, username, avatar_url)')
+      .select('user_id, profiles(id, name, username, avatar_url)', { count: 'exact' })
       .eq('event_id', event.id);
     
-    setPresenceCount(count || 0);
+    const realCount = typeof count === 'number' ? count : (presences ? presences.length : 0);
+    setPresenceCount(realCount);
     if (presences) {
       setConfirmedUsers(presences.map((p: any) => p.profiles).filter(Boolean));
     }
@@ -169,7 +170,7 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
   }, [event]);
 
   return (
-    <div className="min-h-screen bg-[#0F0A05] pb-40 animate-in fade-in duration-300 overflow-x-hidden">
+    <div className="flex-1 bg-[#0F0A05] overflow-y-auto pb-40 animate-in fade-in duration-300 overflow-x-hidden">
       
       {/* Header Imagem / Carrossel */}
       <div className="relative w-full aspect-[4/5] sm:aspect-video bg-neutral-900">
@@ -199,6 +200,14 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
             {allImages.map((_, idx) => (
               <div key={idx} className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${idx === currentIdx ? 'bg-[#ECA413] w-4' : 'bg-white/40'}`} />
             ))}
+          </div>
+        )}
+
+        {/* Premiação no Banner / Foto */}
+        {event.prizes && (
+          <div className="absolute bottom-6 left-6 z-30 bg-black/60 backdrop-blur-md border border-[#D4AF37]/40 px-3.5 py-1.5 rounded-full flex items-center gap-2 shadow-lg">
+            <span className="material-icons text-sm text-[#D4AF37]">emoji_events</span>
+            <span className="text-xs font-black uppercase tracking-wider text-white">{event.prizes}</span>
           </div>
         )}
 

@@ -410,7 +410,7 @@ const StoreDetailView: React.FC<StoreDetailViewProps> = ({ store, user, onBack }
     if (!store) return null;
 
     return (
-        <div className="min-h-screen bg-[#F5F1E9] flex flex-col animate-in fade-in slide-in-from-right duration-300">
+        <div className="flex-1 bg-[#F5F1E9] overflow-y-auto flex flex-col animate-in fade-in slide-in-from-right duration-300">
             {/* 1. HEADER DA LOJA */}
             <div className="relative">
                 {/* Banner Capa */}

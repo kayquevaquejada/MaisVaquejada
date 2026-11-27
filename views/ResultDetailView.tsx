@@ -131,7 +131,7 @@ const ResultDetailView: React.FC<ResultDetailViewProps> = ({ resultId, onBack })
   const filteredLines = lines.filter(l => l.categoria_id === activeCategory);
 
   return (
-    <div className="min-h-screen bg-[#0F0A05] pb-24 animate-in fade-in duration-500 overflow-x-hidden">
+    <div className="flex-1 bg-[#0F0A05] overflow-y-auto pb-24 animate-in fade-in duration-500 overflow-x-hidden">
       
       {/* Header Premium - Hero Reduzido */}
       <div className="relative h-60 w-full overflow-hidden">

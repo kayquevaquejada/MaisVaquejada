@@ -45,6 +45,8 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   const { startCall } = useCall();
 
   // State for overlays
+  const feedContainerRef = React.useRef<HTMLDivElement>(null);
+  const savedScrollTop = React.useRef<number>(0);
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isDMScreenOpen, setIsDMScreenOpen] = useState(false);
@@ -113,8 +115,9 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
             {
               id: item.campaign.id,
               url: item.campaign.main_media_url,
-              type: item.campaign.media_type,
-              createdAt: item.campaign.created_at,
+              type: item.campaign.media_type || 'image',
+              created_at: item.campaign.created_at,
+              duration: 5000,
             }
           ]
         };
@@ -122,6 +125,22 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
       return item;
     });
   }, [stories, injectStoryAds]);
+
+  const handleOpenStory = (index: number) => {
+    if (feedContainerRef.current) {
+      savedScrollTop.current = feedContainerRef.current.scrollTop;
+    }
+    setActiveStoryIndex(index);
+  };
+
+  const handleCloseStory = () => {
+    setActiveStoryIndex(null);
+    requestAnimationFrame(() => {
+      if (feedContainerRef.current && savedScrollTop.current > 0) {
+        feedContainerRef.current.scrollTop = savedScrollTop.current;
+      }
+    });
+  };
 
   // Navigation Utilities
   const navigateToProfile = (username: string) => {
@@ -270,9 +289,7 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   const activePartner = conversations.find(c => c.other_user_id === activeChatPartnetId) || searchResults.find(r => r.id === activeChatPartnetId);
 
   return (
-    <div className="bg-background-dark min-h-screen font-display relative">
-    <div className="flex-1 bg-background-dark overflow-y-auto">
-        <div className="bg-background-dark min-h-full font-display relative">
+    <div ref={feedContainerRef} className="flex-1 bg-background-dark overflow-y-auto font-display relative">
       {/* Header */}
       <header className="flex justify-between items-center px-4 py-3 sticky top-0 z-50 bg-background-dark/95 backdrop-blur-md border-b border-white/5">
         <div className="flex flex-col">
@@ -317,7 +334,7 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
         stories={mixedStories} 
         user={user} 
         onMePress={() => onMediaCreation('STORY')} 
-        onStoryPress={setActiveStoryIndex} 
+        onStoryPress={handleOpenStory} 
         onProfilePress={navigateToProfile}
       />
 
@@ -372,15 +389,13 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
           })
         )}
       </main>
-        </div>
-        </div>
 
       {/* Overlays */}
       {activeStoryIndex !== null && (
         <StoryViewer 
           stories={mixedStories} 
           initialUserIndex={activeStoryIndex} 
-          onClose={() => setActiveStoryIndex(null)}
+          onClose={handleCloseStory}
           onNavigateToProfile={navigateToProfile}
           onShare={async (data: any) => {
             if (data.type === 'story_reply') {

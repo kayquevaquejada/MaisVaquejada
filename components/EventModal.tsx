@@ -16,7 +16,13 @@ const EventModal: React.FC<EventModalProps> = ({ event, onClose, onZoom }) => {
         <div className="relative w-full aspect-[4/5] bg-neutral-900">
           <img src={event.imageUrl} className="w-full h-full object-cover" alt={event.title}/>
           <div className="absolute inset-0 bg-gradient-to-t from-[#0F0A05] via-transparent to-black/40"></div>
-          <button onClick={onClose} className="absolute top-6 left-6 w-12 h-12 rounded-full bg-black/40 backdrop-blur-xl border border-white/10 flex items-center justify-center text-white active:scale-90 transition-all shadow-2xl">
+          {event.prizes && (
+            <div className="absolute bottom-4 left-6 z-20 bg-black/60 backdrop-blur-md border border-[#D4AF37]/40 px-3.5 py-1.5 rounded-full flex items-center gap-2 shadow-lg">
+              <span className="material-icons text-sm text-[#D4AF37]">emoji_events</span>
+              <span className="text-xs font-black uppercase tracking-wider text-white">{event.prizes}</span>
+            </div>
+          )}
+          <button onClick={onClose} className="absolute top-6 left-6 w-12 h-12 rounded-full bg-black/40 backdrop-blur-xl border border-white/10 flex items-center justify-center text-white active:scale-90 transition-all shadow-2xl z-30">
             <span className="material-icons">close</span>
           </button>
         </div>
@@ -31,17 +37,6 @@ const EventModal: React.FC<EventModalProps> = ({ event, onClose, onZoom }) => {
             <div className="flex items-center gap-1"><span className="material-icons text-sm text-[#ECA413]">place</span><span className="text-[11px] font-bold uppercase tracking-widest">{event.location}</span></div>
             <div className="w-1 h-1 rounded-full bg-white/20"></div>
             <div className="flex items-center gap-1"><span className="material-icons text-sm text-[#ECA413]">business</span><span className="text-[11px] font-bold uppercase tracking-widest">{event.park}</span></div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 mb-10">
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
-              <p className="text-[9px] font-black uppercase tracking-widest text-[#ECA413] mb-1">Premiação</p>
-              <p className="text-sm font-bold text-white leading-tight">{event.prizes || 'A definir'}</p>
-            </div>
-            <div className="bg-white/5 border border-white/10 rounded-2xl p-4">
-              <p className="text-[9px] font-black uppercase tracking-widest text-[#ECA413] mb-1">Inscrição</p>
-              <p className="text-sm font-bold text-white leading-tight">{event.price || 'Paga'}</p>
-            </div>
           </div>
 
           <div className="mb-10">

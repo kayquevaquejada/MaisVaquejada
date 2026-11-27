@@ -334,13 +334,40 @@ const MediaCreationView: React.FC<MediaCreationViewProps> = ({ user, onClose, on
 
         try {
             // 0. Ensure profile exists (avoids FK violation on stories/posts)
-            await supabase.from('profiles').upsert({
-                id: user.id,
-                name: user.name || user.email || 'Vaqueiro',
-                email: user.email || null,
-                username: user.username || (user.email || 'vaqueiro').split('@')[0].toLowerCase().replace(/\W/g, ''),
-                role: user.role || 'USER',
-            }, { onConflict: 'id', ignoreDuplicates: true });
+            const { data: profileCheck, error: checkError } = await supabase
+                .from('profiles')
+                .select('id')
+                .eq('id', user.id)
+                .maybeSingle();
+
+            if (checkError) throw checkError;
+
+            if (!profileCheck) {
+                const baseUsername = user.username || (user.email || 'vaqueiro').split('@')[0].toLowerCase().replace(/\W/g, '');
+                let finalUsername = baseUsername;
+                if (finalUsername.length < 6) {
+                    finalUsername = `${finalUsername}val${Math.floor(100 + Math.random() * 900)}`;
+                }
+                
+                const { data: usernameCheck } = await supabase
+                    .from('profiles')
+                    .select('id')
+                    .eq('username', finalUsername)
+                    .maybeSingle();
+                
+                if (usernameCheck) {
+                    finalUsername = `${finalUsername}${Math.floor(10 + Math.random() * 90)}`;
+                }
+
+                const { error: insertError } = await supabase.from('profiles').insert({
+                    id: user.id,
+                    name: user.name || user.email || 'Vaqueiro',
+                    email: user.email || null,
+                    username: finalUsername,
+                    role: user.role || 'USER',
+                });
+                if (insertError) throw insertError;
+            }
 
             // 1. Upload to Storage using our unified hook with folders
             const folder = mode === 'STORY' ? 'stories_media' : 'posts_media';
