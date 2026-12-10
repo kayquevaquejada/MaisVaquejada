@@ -140,22 +140,30 @@ export const SocialService = {
 
   // Stories – create a new story (photo or video) and store it in Supabase Storage
   async postStory(userId: string, photo: { path: string; format: string; type: 'image' | 'video' }) {
-    // 1️⃣ Upload the file to Supabase Storage bucket "stories"
-    const fileName = `${Date.now()}_${Math.random().toString(36).substring(2)}.${photo.format}`;
+    // 1️⃣ Upload the file to Supabase Storage bucket "vaquejadas"
+    const fileName = `stories_media/${Date.now()}_${Math.random().toString(36).substring(2)}.${photo.format}`;
     // Convert local file URI to Blob for upload
     const response = await fetch(photo.path);
     const blob = await response.blob();
+    const arrayBuffer = await blob.arrayBuffer();
 
     const { error: uploadErr } = await supabase.storage
-      .from('stories')
-      .upload(fileName, blob, { upsert: false, cacheControl: '3600', contentType: photo.format });
+      .from('vaquejadas')
+      .upload(fileName, arrayBuffer, {
+        upsert: false,
+        cacheControl: '3600',
+        contentType: photo.type === 'video' ? `video/${photo.format}` : `image/${photo.format === 'jpg' ? 'jpeg' : photo.format}`
+      });
 
     if (uploadErr) {
       console.error('Erro ao fazer upload do story', uploadErr);
       throw new Error('Falha ao enviar a foto do story');
     }
 
-    const { publicURL } = supabase.storage.from('stories').getPublicUrl(fileName);
+    const { data: { publicUrl } } = supabase.storage.from('vaquejadas').getPublicUrl(fileName);
+    if (!publicUrl) {
+      throw new Error('Falha ao obter URL pública do story');
+    }
 
     const now = new Date().toISOString();
     const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(); // 24h
@@ -164,17 +172,17 @@ export const SocialService = {
       .from('stories')
       .insert({
         user_id: userId,
-        media_url: publicURL,
+        media_url: publicUrl,
         media_type: photo.type,
         created_at: now,
         expires_at: expires,
         // valores padrão – podem ser refinados depois
-        aspect_ratio: 1,
+        aspect_ratio: 'original',
         zoom: 1,
         offset_x: 0,
         offset_y: 0,
-        duration: 5000,
       })
+      .select()
       .single();
 
     if (insertErr) {

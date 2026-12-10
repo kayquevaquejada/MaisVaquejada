@@ -5,9 +5,10 @@ interface NavbarProps {
   currentView: View;
   user: any;
   appSettings?: Record<string, any>;
+  isSharedGuestLock?: boolean;
 }
 
-const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings }) => {
+const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings, isSharedGuestLock = false }) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isMouseOver, setIsMouseOver] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
@@ -15,61 +16,65 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings }) => {
   const scrollThreshold = 10;
 
   useEffect(() => {
-    const handleScroll = () => {
+    let rafId: number | null = null;
+
+    const updateVisibility = (target?: EventTarget | null) => {
+      rafId = null;
       if (isMouseOver) return;
 
-      // Detect current scroll position from multiple sources
-      const mainContainer = document.querySelector('.overflow-y-auto');
-      const containerScrollTop = mainContainer ? mainContainer.scrollTop : 0;
+      const el = target instanceof HTMLElement && target.scrollHeight > target.clientHeight
+        ? target
+        : document.querySelector('.overflow-y-auto');
+      const containerScrollTop = el ? el.scrollTop : 0;
       const windowScrollY = window.scrollY || document.documentElement.scrollTop;
       
       const effectiveY = windowScrollY + containerScrollTop;
       const diff = effectiveY - lastScrollY.current;
 
-      // Robust bottom detection
       const scrollHeight = Math.max(
         document.documentElement.scrollHeight,
         document.body.scrollHeight,
-        mainContainer?.scrollHeight || 0
+        el?.scrollHeight || 0
       );
       const clientHeight = Math.max(
         window.innerHeight,
         document.documentElement.clientHeight,
-        mainContainer?.clientHeight || 0
+        el?.clientHeight || 0
       );
       
       const isAtBottom = (effectiveY + clientHeight >= scrollHeight - 60);
 
-      // Only act if we scrolled more than threshold
       if (Math.abs(diff) > scrollThreshold) {
         if (diff > 0) {
-          // Scrolling DOWN
           if (isExpanded) {
             setIsExpanded(false);
           } else if (!isAtBottom) {
             setIsVisible(false);
           }
         } else {
-          // Scrolling UP - Always show
           setIsVisible(true);
         }
         lastScrollY.current = effectiveY;
       }
 
-      // Force visible if at bottom
       if (isAtBottom) {
         setIsVisible(true);
       }
     };
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    const handleScroll = (e: Event) => {
+      if (rafId !== null) return;
+      const target = e.target;
+      rafId = window.requestAnimationFrame(() => updateVisibility(target));
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
     window.addEventListener('wheel', handleScroll, { passive: true });
-    window.addEventListener('touchmove', handleScroll, { passive: true });
 
     return () => {
-      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', handleScroll, { capture: true });
       window.removeEventListener('wheel', handleScroll);
-      window.removeEventListener('touchmove', handleScroll);
     };
   }, [isExpanded, isMouseOver]);
 
@@ -80,6 +85,13 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings }) => {
   };
 
   const handleNav = (view: View) => {
+    // Visitante em link compartilhado só pode visualizar o evento recebido até cadastrar/entrar
+    if (isSharedGuestLock) {
+      window.dispatchEvent(new CustomEvent('arena_show_login'));
+      setIsExpanded(false);
+      return;
+    }
+
     // Áreas que exigem login
     const restrictedViews = [View.SOCIAL, View.PROFILE, View.SETTINGS, View.MEDIA_CREATION];
     

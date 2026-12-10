@@ -232,6 +232,7 @@ const SignUpView: React.FC<SignUpViewProps> = ({ onBack, onSuccess }) => {
         console.log('Apple Sign-Up: Iniciando fluxo NATIVO iOS');
         const result = await SignInWithApple.authorize({
           clientId: 'com.maisvaquejada.app',
+          redirectURI: 'https://mais-vaquejada.vercel.app/auth/callback',
           scopes: 'email name',
         });
         

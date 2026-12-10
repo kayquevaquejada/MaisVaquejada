@@ -119,10 +119,10 @@ export const PullToRefresh: React.FC<PullToRefreshProps> = ({ onRefresh, childre
     };
   }, [onRefresh, isTouch]);
 
-  // ── Web Desktop: wrapper simples, sem overflow/altura bloqueante ──
+  // ── Web Desktop: garante scroll vertical sem bloquear interações de mouse ──
   if (!isTouch) {
     return (
-      <div className={`w-full ${className ?? ''}`}>
+      <div className={`w-full flex-1 overflow-y-auto min-h-0 hide-scrollbar ${className ?? ''}`}>
         {children}
       </div>
     );

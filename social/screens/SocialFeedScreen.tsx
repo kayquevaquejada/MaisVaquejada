@@ -19,6 +19,14 @@ import { supabase } from '../../lib/supabase';
 import { SocialService } from '../services/SocialService';
 import { useCall } from '../../context/CallContext';
 import GuestCTA from '../../components/GuestCTA';
+import {
+  StoryCameraScreen,
+  StoryViewerScreen,
+  useActiveStories,
+  StoryMediaItem,
+} from '../../features/stories';
+import { NewPostScreen, PublishedFeedPost } from '../../features/feed-post';
+import { ToastBanner, ToastBannerState } from '../../shared/components/ToastBanner';
 
 
 interface SocialFeedScreenProps {
@@ -26,8 +34,12 @@ interface SocialFeedScreenProps {
   onMediaCreation: (mode: 'FEED' | 'STORY') => void;
 }
 
-const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreation }) => {
-  const { posts, stories, loading, isRefreshing, error, refresh } = useFeed(user?.id);
+const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreation: _onMediaCreation }) => {
+  const { posts, stories, loading, isRefreshing, error, refresh, setPosts } = useFeed(user?.id);
+  const { activeStories, prependMyStoryOptimistic, reloadActiveStories } = useActiveStories();
+  const [isStoryCameraOpen, setIsStoryCameraOpen] = useState(false);
+  const [isNewPostOpen, setIsNewPostOpen] = useState(false);
+  const [socialToast, setSocialToast] = useState<ToastBannerState | null>(null);
   const { notifications, unreadCount, markAsRead } = useNotifications(user?.id);
   const { likedPosts, likeCounts, toggleLike, commentsMap, commentCounts, loadComments, postComment, commentLoading, initFromFeed } = useSocialInteractions(user);
   const { conversations, activeMessages, fetchConversations, fetchMessages, sendMessage } = useDMs(user);
@@ -101,8 +113,9 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   }, [isNotificationsOpen, isDMScreenOpen, activeChatPartnetId, user?.id]);
 
   // Derived stories to include active sponsored placements
+  const effectiveStories = activeStories ?? stories;
   const mixedStories = React.useMemo(() => {
-    return injectStoryAds(stories).map((item: any) => {
+    return injectStoryAds(effectiveStories).map((item: any) => {
       if (item.isAd) {
         return {
           id: `ad-${item.campaign.id}`,
@@ -124,7 +137,7 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
       }
       return item;
     });
-  }, [stories, injectStoryAds]);
+  }, [effectiveStories, injectStoryAds]);
 
   const handleOpenStory = (index: number) => {
     if (feedContainerRef.current) {
@@ -228,9 +241,10 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
     try {
       await SocialService.deleteStory(storyId);
       setActiveStoryIndex(null);
-      refresh(); // Refresh feed to update stories
+      await Promise.all([reloadActiveStories(), refresh()]);
+      setSocialToast({ message: 'Story excluído.', type: 'info' });
     } catch (err: any) {
-      alert('Erro ao excluir story: ' + err.message);
+      setSocialToast({ message: 'Erro ao excluir story: ' + (err?.message || 'tente novamente'), type: 'error' });
     }
   };
 
@@ -288,8 +302,45 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   const activePostForComments = posts.find(p => p.id === activeCommentPostId);
   const activePartner = conversations.find(c => c.other_user_id === activeChatPartnetId) || searchResults.find(r => r.id === activeChatPartnetId);
 
+  const handleOpenIsolatedStoryFlow = () => {
+    if (!user?.id) {
+      window.dispatchEvent(new CustomEvent('arena_show_login'));
+      return;
+    }
+    setIsStoryCameraOpen(true);
+  };
+
+  const handleOpenIsolatedFeedPostFlow = () => {
+    if (!user?.id) {
+      window.dispatchEvent(new CustomEvent('arena_show_login'));
+      return;
+    }
+    setIsNewPostOpen(true);
+  };
+
+  const handleStoryPublished = (created: StoryMediaItem) => {
+    setIsStoryCameraOpen(false);
+    if (user?.id) {
+      prependMyStoryOptimistic(user, created);
+    }
+    setSocialToast({ message: 'Story publicado com sucesso! Visível por 24h.', type: 'success' });
+    reloadActiveStories();
+    refresh();
+  };
+
+  const handleFeedPostPublished = (created: PublishedFeedPost) => {
+    setIsNewPostOpen(false);
+    setPosts((prev) => [created as any, ...prev]);
+    setSocialToast({ message: 'Publicação enviada para o Feed!', type: 'success' });
+    if (feedContainerRef.current) {
+      feedContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    refresh();
+  };
+
   return (
     <div ref={feedContainerRef} className="flex-1 bg-background-dark overflow-y-auto font-display relative">
+      <ToastBanner toast={socialToast} onDismiss={() => setSocialToast(null)} />
       {/* Header */}
       <header className="flex justify-between items-center px-4 py-3 sticky top-0 z-50 bg-background-dark/95 backdrop-blur-md border-b border-white/5">
         <div className="flex flex-col">
@@ -304,14 +355,15 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
           </button>
           
           <button 
-            className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 active:scale-90 transition-all" 
-            onClick={() => onMediaCreation('FEED')}
+            className="w-10 h-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-white/5 active:scale-90 transition-all" 
+            aria-label="Criar publicação no Feed"
+            onClick={handleOpenIsolatedFeedPostFlow}
           >
             <span className="material-icons text-2xl text-white">add</span>
           </button>
 
           <button 
-            className="w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/5 active:scale-90 transition-all" 
+            className="relative w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/5 active:scale-90 transition-all" 
             onClick={() => { setIsNotificationsOpen(true); markAsRead(); }}
           >
             <span className={`material-icons text-2xl ${isNotificationsOpen ? 'text-[#ECA413]' : 'text-white'}`}>favorite_border</span>
@@ -333,7 +385,7 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
       <StoryBar 
         stories={mixedStories} 
         user={user} 
-        onMePress={() => onMediaCreation('STORY')} 
+        onMePress={handleOpenIsolatedStoryFlow} 
         onStoryPress={handleOpenStory} 
         onProfilePress={navigateToProfile}
       />
@@ -391,7 +443,7 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
       </main>
 
       {/* Overlays */}
-      {activeStoryIndex !== null && (
+      {activeStoryIndex !== null && mixedStories[activeStoryIndex]?.isAd && (
         <StoryViewer 
           stories={mixedStories} 
           initialUserIndex={activeStoryIndex} 
@@ -418,6 +470,35 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
           onDelete={handleDeleteStory}
         />
       )}
+
+      {activeStoryIndex !== null && !mixedStories[activeStoryIndex]?.isAd && (
+        <StoryViewerScreen
+          stories={mixedStories}
+          initialUserIndex={activeStoryIndex}
+          currentUserId={user?.id}
+          onClose={handleCloseStory}
+          onNavigateToProfile={navigateToProfile}
+          onDelete={handleDeleteStory}
+          onAddMore={() => {
+            handleCloseStory();
+            handleOpenIsolatedStoryFlow();
+          }}
+        />
+      )}
+
+      <StoryCameraScreen
+        isOpen={isStoryCameraOpen}
+        user={user}
+        onClose={() => setIsStoryCameraOpen(false)}
+        onPublished={handleStoryPublished}
+      />
+
+      <NewPostScreen
+        isOpen={isNewPostOpen}
+        user={user}
+        onClose={() => setIsNewPostOpen(false)}
+        onPublished={handleFeedPostPublished}
+      />
 
       {isNotificationsOpen && (
         <NotificationsPanel 

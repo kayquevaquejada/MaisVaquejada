@@ -5,9 +5,10 @@ import { View } from '../types';
 interface LoginRequiredModalProps {
     isOpen: boolean;
     onClose: () => void;
+    isSharedLock?: boolean;
 }
 
-const LoginRequiredModal: React.FC<LoginRequiredModalProps> = ({ isOpen, onClose }) => {
+const LoginRequiredModal: React.FC<LoginRequiredModalProps> = ({ isOpen, onClose, isSharedLock = false }) => {
     if (!isOpen) return null;
 
     const handleNavigate = (view: View) => {
@@ -25,31 +26,35 @@ const LoginRequiredModal: React.FC<LoginRequiredModalProps> = ({ isOpen, onClose
                     <span className="material-icons text-[#ECA413] text-4xl">account_circle</span>
                 </div>
 
-                <h3 className="text-2xl font-black text-center text-[#1A1108] uppercase italic tracking-tighter mb-2 relative z-10">Acesse sua conta</h3>
+                <h3 className="text-2xl font-black text-center text-[#1A1108] uppercase italic tracking-tighter mb-2 relative z-10">
+                    {isSharedLock ? 'Cadastre-se no +Vaquejada' : 'Acesse sua conta'}
+                </h3>
                 <p className="text-center text-sm font-medium text-black/60 leading-relaxed mb-8 px-4 relative z-10">
-                    Crie uma conta ou entre para continuar e aproveitar todos os recursos da Arena.
+                    {isSharedLock
+                        ? 'Você está vendo um evento compartilhado. Crie sua conta grátis ou entre para ver mais vaquejadas, o calendário completo e interagir na Arena.'
+                        : 'Crie uma conta ou entre para continuar e aproveitar todos os recursos da Arena.'}
                 </p>
                 
                 <div className="space-y-3 relative z-10">
                     <button 
-                        onClick={() => handleNavigate(View.LOGIN)}
+                        onClick={() => handleNavigate(isSharedLock ? View.SIGNUP : View.LOGIN)}
                         className="w-full bg-black text-white py-5 rounded-3xl font-black uppercase text-[11px] tracking-[0.2em] shadow-xl shadow-black/20 active:scale-95 transition-all"
                     >
-                        Entrar na Arena
+                        {isSharedLock ? 'Criar Conta Grátis' : 'Entrar na Arena'}
                     </button>
                     
                     <button 
-                        onClick={() => handleNavigate(View.SIGNUP)}
+                        onClick={() => handleNavigate(isSharedLock ? View.LOGIN : View.SIGNUP)}
                         className="w-full bg-white text-black border-2 border-black/5 py-5 rounded-3xl font-black uppercase text-[11px] tracking-[0.2em] active:scale-95 transition-all"
                     >
-                        Criar Nova Conta
+                        {isSharedLock ? 'Já tenho conta (Entrar)' : 'Criar Nova Conta'}
                     </button>
                     
                     <button 
                         onClick={onClose}
                         className="w-full text-black/40 py-2 font-black uppercase text-[10px] tracking-widest active:opacity-60 transition-all mt-2"
                     >
-                        Continuar explorando
+                        {isSharedLock ? 'Voltar ao evento compartilhado' : 'Continuar explorando'}
                     </button>
                 </div>
             </div>

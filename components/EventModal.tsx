@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { EventItem } from '../types';
 
 interface EventModalProps {
@@ -8,13 +8,34 @@ interface EventModalProps {
 }
 
 const EventModal: React.FC<EventModalProps> = ({ event, onClose, onZoom }) => {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [event?.id, event?.imageUrl]);
+
   if (!event) return null;
 
   return (
     <div className="fixed inset-0 z-[500] flex justify-center bg-black/95 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="w-full max-w-[480px] h-full bg-[#0F0A05] relative overflow-y-auto hide-scrollbar shadow-2xl animate-in slide-in-from-bottom-10 duration-300">
         <div className="relative w-full aspect-[4/5] bg-neutral-900">
-          <img src={event.imageUrl} className="w-full h-full object-cover" alt={event.title}/>
+          {!imgError && event.imageUrl ? (
+            <img
+              src={event.imageUrl}
+              className="w-full h-full object-cover"
+              alt={event.title}
+              onError={() => {
+                console.error('[EventModal] Falha ao carregar cartaz do evento:', event.imageUrl);
+                setImgError(true);
+              }}
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center text-white/30 bg-neutral-900">
+              <span className="material-icons text-5xl mb-2">image_not_supported</span>
+              <span className="text-[10px] font-black uppercase tracking-widest">Cartaz indisponível</span>
+            </div>
+          )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#0F0A05] via-transparent to-black/40"></div>
           {event.prizes && (
             <div className="absolute bottom-4 left-6 z-20 bg-black/60 backdrop-blur-md border border-[#D4AF37]/40 px-3.5 py-1.5 rounded-full flex items-center gap-2 shadow-lg">

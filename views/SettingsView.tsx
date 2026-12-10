@@ -5,8 +5,10 @@ import { User } from '../types';
 import { supabase } from '../lib/supabase';
 import { useI18n } from '../lib/i18n';
 import { PushPreferenceManager } from '../lib/push/PushPreferenceManager';
+import { PushPermissionManager } from '../lib/push/PushPermissionManager';
 import { PushPreferences } from '../lib/push/types';
 import { Capacitor } from '@capacitor/core';
+import { compressImage } from '../lib/imageUtils';
 
 interface SettingsViewProps {
     user: User | null;
@@ -135,22 +137,31 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user, onBack, onLogout, onP
 
         setLoading(true);
         try {
+            let fileToUpload: File | Blob = file;
+            try {
+                fileToUpload = await compressImage(file, { maxWidth: 800, maxHeight: 800, quality: 0.7 });
+            } catch (compressErr) {
+                console.warn('[SettingsView] Falha na compressão do avatar, enviando original:', compressErr);
+            }
+
+            const arrayBuffer = await fileToUpload.arrayBuffer();
             const filePath = `${user.id}/avatar.jpg`;
             const { error: uploadError } = await supabase.storage
-                .from('avatars')
-                .upload(filePath, file, { upsert: true, cacheControl: '3600' });
+                .from('vaquejadas')
+                .upload(filePath, arrayBuffer, { upsert: true, contentType: 'image/jpeg', cacheControl: '0' });
 
             if (uploadError) throw uploadError;
 
             const { data: { publicUrl } } = supabase.storage
-                .from('avatars')
+                .from('vaquejadas')
                 .getPublicUrl(filePath);
 
-            setProfileData(prev => ({ ...prev, avatar_url: publicUrl }));
+            const timestampedUrl = `${publicUrl}?t=${Date.now()}`;
+            setProfileData(prev => ({ ...prev, avatar_url: timestampedUrl }));
             
             const { error: updateError } = await supabase
                 .from('profiles')
-                .update({ avatar_url: publicUrl })
+                .update({ avatar_url: timestampedUrl })
                 .eq('id', user.id);
             
             if (updateError) throw updateError;
@@ -162,6 +173,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user, onBack, onLogout, onP
             console.error('Error uploading avatar:', error);
             alert(`Erro ao enviar foto: ${error.message}`);
         } finally {
+            e.target.value = '';
             setLoading(false);
         }
     };

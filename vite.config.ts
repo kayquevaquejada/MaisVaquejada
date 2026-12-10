@@ -11,9 +11,7 @@ export default defineConfig(({ mode }) => {
         host: '0.0.0.0',
       },
       build: {
-        rollupOptions: {
-          external: ['@capacitor/share']
-        }
+        rollupOptions: {}
       },
       plugins: [react()],
       define: {

@@ -5,6 +5,7 @@ import AdminAdsManager from '../components/AdminAdsManager';
 import AdminMasterView from '../components/AdminMasterView';
 import { DateRangePicker } from '../components/DateRangePicker';
 import { compressImage } from '../lib/imageUtils';
+import { getEventYear, isEventPast } from '../lib/eventUtils';
 import AuctionAdminPanel from '../AuctionModule/views/AdminPanel';
 
 
@@ -1773,13 +1774,30 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Lista de Vaquejadas</h2>
                     </header>
                     <div className="flex-1 overflow-y-auto p-6 space-y-4">
-                        {(eventsList || []).length === 0 ? <p className="text-center text-xs opacity-50 py-10 font-bold uppercase tracking-widest">Nenhuma vaquejada registrada.</p> : (eventsList || []).map((ev) => (
-                            <div key={ev.id} className={`bg-[#1A1108] border rounded-[28px] p-5 flex justify-between items-center shadow-sm border-white/10`}>
-                                <div className="flex-1 min-w-0">
-                                    <h4 className="font-black text-sm text-white leading-tight uppercase truncate">{ev.title}</h4>
-                                    <p className="text-[10px] text-[#D4AF37] font-bold uppercase tracking-widest mt-1 italic">{ev.date_day} {ev.date_month} - {ev.park}</p>
+                        {(eventsList || []).length === 0 ? <p className="text-center text-xs opacity-50 py-10 font-bold uppercase tracking-widest">Nenhuma vaquejada registrada.</p> : (eventsList || []).map((ev) => {
+                            const isPastEv = isEventPast(ev);
+                            const isHiddenEv = Boolean(ev.is_paused);
+                            const isMutedEv = isPastEv || isHiddenEv;
+                            const evYear = getEventYear(ev);
+                            return (
+                            <div key={ev.id} className={`border rounded-[28px] p-5 flex justify-between items-center shadow-sm transition-all ${isMutedEv ? 'bg-[#2A2A2D] border-neutral-300/30 opacity-80' : 'bg-[#1A1108] border-white/10'}`}>
+                                <div className="flex-1 min-w-0 pr-3">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <h4 className={`font-black text-sm leading-tight uppercase truncate ${isMutedEv ? 'text-neutral-200' : 'text-white'}`}>{ev.title}</h4>
+                                        <span className="text-[9px] px-2 py-0.5 rounded-full bg-white/10 text-white/70 font-black">{evYear}</span>
+                                        {isHiddenEv && <span className="text-[9px] bg-neutral-200 text-neutral-900 px-2 py-0.5 rounded-full font-black">OCULTO</span>}
+                                        {isPastEv && <span className="text-[9px] bg-neutral-300/20 text-neutral-200 px-2 py-0.5 rounded-full font-black">JÁ PASSOU</span>}
+                                    </div>
+                                    <p className={`text-[10px] font-bold uppercase tracking-widest mt-1 italic ${isMutedEv ? 'text-neutral-300/70' : 'text-[#D4AF37]'}`}>{ev.date_day} {ev.date_month} - {ev.park}</p>
                                 </div>
-                                <div className="flex gap-2">
+                                <div className="flex gap-2 shrink-0">
+                                    <button
+                                        onClick={() => toggleHideEvent(ev.id, isHiddenEv)}
+                                        title={isHiddenEv ? 'Reexibir evento' : 'Ocultar evento'}
+                                        className={`w-10 h-10 rounded-2xl flex items-center justify-center active:scale-90 transition-transform ${isHiddenEv ? 'bg-neutral-200 text-neutral-900' : 'bg-white/5 text-white/60 hover:text-[#ECA413]'}`}
+                                    >
+                                        <span className="material-icons text-lg">{isHiddenEv ? 'visibility' : 'visibility_off'}</span>
+                                    </button>
                                     <button onClick={() => { setEventForm(ev); setSubviewEvents('CREATE'); }} className="w-10 h-10 rounded-2xl bg-white/5 text-white/60 flex items-center justify-center active:scale-90 transition-transform">
                                         <span className="material-icons text-lg">edit</span>
                                     </button>
@@ -1788,7 +1806,8 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                                     </button>
                                 </div>
                             </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 </div>
             );

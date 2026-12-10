@@ -37,6 +37,8 @@ import ResultDetailView from './views/ResultDetailView';
 import LoginRequiredModal from './components/LoginRequiredModal';
 import { persistence, PersistenceKey } from './lib/persistence';
 import { getNotifText } from './lib/notifications';
+import ShareEventModal from './components/ShareEventModal';
+import { extractSharedEventId } from './lib/eventUtils';
 
 // Usar Lazy para o Módulo de Leilão para evitar loops de inicialização e melhorar performance no Web
 const AuctionModule = React.lazy(() => import('./AuctionModule'));
@@ -197,6 +199,8 @@ interface ViewRendererProps {
   selectedResultId: string | null;
   profileUsername: string | null;
   mediaCreationMode: 'FEED' | 'STORY';
+  isSharedGuestLock: boolean;
+  onRequireLogin: () => void;
   fetchProfile: (userId: string, authUser?: any) => Promise<void>;
   setCurrentView: (view: View) => void;
   handleLogout: () => Promise<void>;
@@ -211,6 +215,8 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
   selectedResultId,
   profileUsername,
   mediaCreationMode,
+  isSharedGuestLock,
+  onRequireLogin,
   fetchProfile,
   setCurrentView,
   handleLogout,
@@ -261,13 +267,26 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
     case View.RECOVERY_ASSISTED:
       return <RecoveryAssistedView onBack={() => setCurrentView(View.LOGIN)} />;
     case View.EVENT_DETAILS:
-      return <EventDetailView event={selectedEvent} user={user} onBack={() => setCurrentView(View.EVENTS)} />;
+      return (
+        <EventDetailView
+          event={selectedEvent}
+          user={user}
+          isSharedGuest={isSharedGuestLock}
+          onBack={() => {
+            if (isSharedGuestLock) {
+              onRequireLogin();
+              return;
+            }
+            setCurrentView(View.EVENTS);
+          }}
+        />
+      );
     case View.LEGAL_CONSENT:
       return <LegalConsentView user={user} onAccept={() => fetchProfile(user?.id || '')} />;
     case View.STORE_DETAILS:
       return <StoreDetailView store={selectedStore} user={user} onBack={() => setCurrentView(View.MERCADO)} />;
     case View.RESULT_DETAIL:
-      return <ResultDetailView resultId={selectedResultId || ''} onBack={() => setCurrentView(selectedEvent ? View.EVENT_DETAILS : View.NEWS)} />;
+      return <ResultDetailView resultId={selectedResultId || ''} user={user} onBack={() => setCurrentView(selectedEvent ? View.EVENT_DETAILS : View.NEWS)} />;
     case View.LEILAO:
       return (
         <React.Suspense fallback={
@@ -304,22 +323,27 @@ const App: React.FC = () => {
   const [debugSplash, setDebugSplash] = useState<boolean>(false);
   const [appSettings, setAppSettings] = useState<Record<string, any>>({});
   const [toast, setToast] = useState<string | null>(null);
+  const [isSharedEntry, setIsSharedEntry] = useState(false);
+  const [shareModalEvent, setShareModalEvent] = useState<any | null>(null);
   const isFetchingProfile = useRef(false);
 
   const isProcessingDeepLink = useRef(false);
+  const isSharedGuestLock = !user && isSharedEntry;
 
   const handleNav = (view: View, { username, eventData, resultId, mode, e }: { username?: string, eventData?: any, resultId?: string, mode?: 'FEED' | 'STORY', e?: any } = {}) => {
     setCurrentView(view);
     setProfileUsername(username || null);
-    setSelectedEvent(eventData || null);
+    if (eventData !== undefined) setSelectedEvent(eventData || null);
     setSelectedResultId(resultId || null);
     setMediaCreationMode(mode || 'FEED');
     setNavKey(Date.now());
 
     // Persistir estado imediatamente para robustez em multitarefa
-    persistence.save(PersistenceKey.LAST_VIEW, view);
-    if (eventData) persistence.save(PersistenceKey.LAST_EVENT, eventData);
-    if (e?.detail?.store) persistence.save(PersistenceKey.LAST_STORE, e.detail.store);
+    if (!isSharedGuestLockRef.current) {
+      persistence.save(PersistenceKey.LAST_VIEW, view);
+      if (eventData) persistence.save(PersistenceKey.LAST_EVENT, eventData);
+      if (e?.detail?.store) persistence.save(PersistenceKey.LAST_STORE, e.detail.store);
+    }
   };
 
 
@@ -353,6 +377,8 @@ const App: React.FC = () => {
     }
   };
   const currentViewRef = useRef(currentView);
+  const userRef = useRef<User | null>(user);
+  const isSharedGuestLockRef = useRef(isSharedGuestLock);
   const isMountedRef = useRef(true);
   // Initialize the consent flag as true by default to avoid blocking existing users
   const hasValidConsentRef = useRef<boolean | null>(true);
@@ -395,6 +421,41 @@ const App: React.FC = () => {
   useEffect(() => {
     currentViewRef.current = currentView;
   }, [currentView]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    isSharedGuestLockRef.current = isSharedGuestLock;
+  }, [isSharedGuestLock]);
+
+  const openSharedEventById = async (sharedId: string): Promise<boolean> => {
+    try {
+      const { data, error } = await supabase
+        .from('events')
+        .select('*')
+        .eq('id', sharedId)
+        .maybeSingle();
+
+      if (error || !data) return false;
+
+      const mapped = {
+        ...data,
+        imageUrl: data.image_url,
+        date: { month: data.date_month, day: data.date_day },
+      };
+
+      setSelectedEvent(mapped);
+      setIsSharedEntry(true);
+      setCurrentView(View.EVENT_DETAILS);
+      currentViewRef.current = View.EVENT_DETAILS;
+      return true;
+    } catch (err) {
+      console.error('[App] Erro ao abrir evento compartilhado:', err);
+      return false;
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -554,6 +615,22 @@ const App: React.FC = () => {
           console.error('Erro na sincronização de sessão');
         }
 
+        const sharedEventId =
+          extractSharedEventId(launchUrl?.url) ||
+          extractSharedEventId(currentPathname) ||
+          extractSharedEventId(currentUrl);
+
+        if (sharedEventId) {
+          const opened = await openSharedEventById(sharedEventId);
+          if (session?.user) {
+            await fetchProfile(session.user.id, session.user);
+          } else if (!opened) {
+            setToast('Evento compartilhado não encontrado.');
+            setCurrentView(View.EVENTS);
+          }
+          setInitializing(false);
+          return;
+        }
         
         if (session?.user) {
           const { value: lastView } = await Preferences.get({ key: 'arena_last_view' });
@@ -611,7 +688,7 @@ const App: React.FC = () => {
     const stateListener = CapApp.addListener('appStateChange', async ({ isActive }) => {
       if (isActive && isMountedRef.current) {
         const { data: { session } } = await supabase.auth.getSession();
-        if (!session?.user && user) {
+        if (!session?.user && userRef.current) {
            console.log('[App] Sessão expirada em background. Deslogando...');
            handleLogout();
         }
@@ -623,27 +700,21 @@ const App: React.FC = () => {
       }
     });
 
-    // Notificações em Tempo Real (Global)
-    let notifChannel: any = null;
-    if (user?.id) {
-       notifChannel = supabase
-        .channel(`app_global_notifications_${user.id}`)
-        .on('postgres_changes', {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'notifications',
-          filter: `user_id=eq.${user.id}`
-        }, (payload) => {
-          const notif = payload.new as any;
-          // Buscar nome do ator para o texto
-          const text = getNotifText({
-            ...notif,
-            actor_username: 'Alguém'
-          });
-          setToast(text);
-        })
-        .subscribe();
-    }
+    const backButtonListener = CapApp.addListener('backButton', ({ canGoBack }) => {
+      if (isSharedGuestLockRef.current && currentViewRef.current === View.EVENT_DETAILS) {
+        setShowLoginModal(true);
+        return;
+      }
+      if (canGoBack) {
+        window.history.back();
+        return;
+      }
+      if (currentViewRef.current !== View.EVENTS && currentViewRef.current !== View.LOGIN) {
+        setCurrentView(View.EVENTS);
+        return;
+      }
+      CapApp.exitApp();
+    });
 
     const handleDeepLink = async (url: string) => {
       const isNative = Capacitor.isNativePlatform();
@@ -669,6 +740,16 @@ const App: React.FC = () => {
       isProcessingDeepLink.current = true;
       
       try {
+        const deepLinkSharedId = extractSharedEventId(url);
+        if (deepLinkSharedId) {
+          await openSharedEventById(deepLinkSharedId);
+          if (isNative) {
+            try { await Browser.close(); } catch {}
+          }
+          setInitializing(false);
+          return;
+        }
+
         const processedUrl = url.replace('#', '?');
         console.log(`[DeepLink] Processando URL: ${processedUrl}`);
         
@@ -774,19 +855,70 @@ const App: React.FC = () => {
       isMountedRef.current = false;
       subscription.unsubscribe();
       stateListener.then(l => l.remove());
+      backButtonListener.then(l => l.remove());
       urlOpenListener.then(l => l.remove());
       window.removeEventListener('arena_handle_deeplink', customLinkListener);
     };
 
   }, []);
 
+  // Notificações em Tempo Real (Global) com cleanup adequado por usuário
   useEffect(() => {
+    if (!user?.id) return;
+    const notifChannel = supabase
+      .channel(`app_global_notifications_${user.id}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'notifications',
+        filter: `user_id=eq.${user.id}`
+      }, (payload) => {
+        const notif = payload.new as any;
+        const text = getNotifText({
+          ...notif,
+          actor_username: 'Alguém'
+        });
+        setToast(text);
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(notifChannel);
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    const handleShowLogin = () => setShowLoginModal(true);
+    const handleShareEvent = (e: any) => {
+      if (e.detail?.event) {
+        setShareModalEvent(e.detail.event);
+      }
+    };
+
+    window.addEventListener('arena_show_login', handleShowLogin);
+    window.addEventListener('arena_share_event', handleShareEvent);
+
     const handleNavEvent = (e: any) => {
       const view = e.detail?.view || currentView;
       const username = e.detail?.username ?? null;
-      const eventData = e.detail?.event ?? null;
+      const eventData = e.detail?.event;
       const resultId = e.detail?.resultId ?? null;
       const mode = e.detail?.mode ?? 'FEED';
+
+      const allowedWhenSharedGuest = [
+        View.EVENT_DETAILS,
+        View.LOGIN,
+        View.SIGNUP,
+        View.FORGOT_PASSWORD,
+        View.RECOVERY_ASSISTED,
+        View.TERMS,
+        View.AUTH_CALLBACK
+      ];
+
+      if (isSharedGuestLockRef.current && !allowedWhenSharedGuest.includes(view)) {
+        setShowLoginModal(true);
+        return;
+      }
 
       const publicViews = [
         View.EVENTS, 
@@ -818,33 +950,56 @@ const App: React.FC = () => {
       handleNav(view, { username, eventData, resultId, mode, e });
       
       try {
-        const stateObj = { view, username, event: eventData };
+        const stateObj = { view, username, event: eventData ?? selectedEvent, store: e.detail?.store ?? null, resultId };
         if (username) window.history.pushState(stateObj, '', `/perfil/${username}`);
         else if (view === View.PROFILE) window.history.pushState(stateObj, '', `/perfil`);
         else if (view === View.SOCIAL) window.history.pushState(stateObj, '', `/arena`);
-        else if (view === View.EVENT_DETAILS) window.history.pushState(stateObj, '', `/evento`);
+        else if (view === View.EVENT_DETAILS) window.history.pushState(stateObj, '', (eventData?.id || selectedEvent?.id) ? `/v/${eventData?.id || selectedEvent?.id}` : `/evento`);
         else if (view === View.EVENTS) window.history.pushState(stateObj, '', `/`);
         else if (view === View.NEWS) window.history.pushState(stateObj, '', `/noticias`);
         else if (view === View.MERCADO) window.history.pushState(stateObj, '', `/mercado`);
+        else window.history.pushState(stateObj, '', window.location.pathname);
       } catch (err) {}
     };
 
     window.addEventListener('arena_navigate', handleNavEvent);
 
     const handlePopState = (e: PopStateEvent) => {
-      if (e.state) {
+      if (e.state?.view) {
+        const allowedWhenSharedGuest = [
+          View.EVENT_DETAILS,
+          View.LOGIN,
+          View.SIGNUP,
+          View.FORGOT_PASSWORD,
+          View.RECOVERY_ASSISTED,
+          View.TERMS,
+          View.AUTH_CALLBACK
+        ];
+        if (isSharedGuestLockRef.current && !allowedWhenSharedGuest.includes(e.state.view)) {
+          setCurrentView(View.EVENT_DETAILS);
+          setShowLoginModal(true);
+          return;
+        }
         setCurrentView(e.state.view);
-        setProfileUsername(e.state.username);
+        setProfileUsername(e.state.username ?? null);
+        if (e.state.event !== undefined) setSelectedEvent(e.state.event ?? null);
+        if (e.state.store !== undefined) setSelectedStore(e.state.store);
+        setSelectedResultId(e.state.resultId ?? null);
         setNavKey(Date.now());
+      } else if (isSharedGuestLockRef.current) {
+        setCurrentView(View.EVENT_DETAILS);
+        setShowLoginModal(true);
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
+      window.removeEventListener('arena_show_login', handleShowLogin);
+      window.removeEventListener('arena_share_event', handleShareEvent);
       window.removeEventListener('arena_navigate', handleNavEvent);
       window.removeEventListener('popstate', handlePopState);
     };
-  }, [user, currentView]);
+  }, [user, currentView, selectedEvent]);
 
   // ViewRenderer agora é um componente de módulo (definido acima do App)
   // Passamos as props necessárias para evitar remontagem a cada render
@@ -932,6 +1087,8 @@ if (initializing) {
                   selectedResultId={selectedResultId}
                   profileUsername={profileUsername}
                   mediaCreationMode={mediaCreationMode}
+                  isSharedGuestLock={isSharedGuestLock}
+                  onRequireLogin={() => setShowLoginModal(true)}
                   fetchProfile={fetchProfile}
                   setCurrentView={setCurrentView}
                   handleLogout={handleLogout}
@@ -942,7 +1099,7 @@ if (initializing) {
 
             {currentView !== View.LOGIN && currentView !== View.SIGNUP && currentView !== View.AUTH_CALLBACK && (
               <div className="max-w-md mx-auto w-full">
-                <Navbar currentView={currentView} user={user} appSettings={appSettings} />
+                <Navbar currentView={currentView} user={user} appSettings={appSettings} isSharedGuestLock={isSharedGuestLock} />
               </div>
             )}
           </div>
@@ -950,9 +1107,14 @@ if (initializing) {
           <CallScreen />
           {user && user.profile_completed && <PushOnboardingModal userId={user.id} />}
           
+          <ShareEventModal
+            event={shareModalEvent}
+            onClose={() => setShareModalEvent(null)}
+          />
           <LoginRequiredModal 
             isOpen={showLoginModal} 
-            onClose={() => setShowLoginModal(false)} 
+            onClose={() => setShowLoginModal(false)}
+            isSharedLock={isSharedGuestLock}
           />
           {toast && <GlobalToast message={toast} onClose={() => setToast(null)} />}
         </div>

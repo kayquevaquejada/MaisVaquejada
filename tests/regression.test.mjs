@@ -1,0 +1,217 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+test('BUG-008: modules/share e social/components/StoryBar+StoryViewer existem e são importáveis', () => {
+  assert.equal(fs.existsSync(path.join(root, 'modules/share/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'modules/share/share-vaquejada.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'social/components/StoryBar.tsx')), true);
+  assert.equal(fs.existsSync(path.join(root, 'social/components/StoryViewer.tsx')), true);
+  assert.equal(fs.existsSync(path.join(root, 'views/MediaCreationView.tsx')), true);
+
+  const appTsx = read('App.tsx');
+  assert.match(appTsx, /import MediaCreationView from '\.\/views\/MediaCreationView'/);
+});
+
+test('BUG-009: ResultDetailView recebe user via props e App.tsx repassa user', () => {
+  const resultView = read('views/ResultDetailView.tsx');
+  assert.match(resultView, /user\?:\s*User \| null/);
+  assert.match(resultView, /user = null/);
+  assert.match(resultView, /<GuestCTA user=\{user\} \/>/);
+
+  const appTsx = read('App.tsx');
+  assert.match(appTsx, /<ResultDetailView resultId=\{selectedResultId \|\| ''\} user=\{user\}/);
+});
+
+test('BUG-010: SettingsView importa PushPermissionManager antes de utilizá-lo', () => {
+  const settings = read('views/SettingsView.tsx');
+  assert.match(settings, /import \{ PushPermissionManager \} from '\.\.\/lib\/push\/PushPermissionManager'/);
+  assert.match(settings, /PushPermissionManager\.requestPermission\(user\.id\)/);
+});
+
+test('BUG-011: SocialService.postStory usa bucket vaquejadas e extrai publicUrl corretamente (Supabase v2)', () => {
+  const service = read('social/services/SocialService.ts');
+  assert.doesNotMatch(service, /storage\s*\n?\s*\.from\('stories'\)/);
+  assert.doesNotMatch(service, /const \{ publicURL \}/);
+  assert.match(service, /\.from\('vaquejadas'\)/);
+  assert.match(service, /const \{ data: \{ publicUrl \} \}/);
+});
+
+test('BUG-012: SettingsView upload de avatar usa bucket vaquejadas, compressImage, ArrayBuffer e cache-buster', () => {
+  const settings = read('views/SettingsView.tsx');
+  assert.doesNotMatch(settings, /\.from\('avatars'\)/);
+  assert.match(settings, /\.from\('vaquejadas'\)/);
+  assert.match(settings, /compressImage/);
+  assert.match(settings, /arrayBuffer\(\)/);
+  assert.match(settings, /\?t=\$\{Date\.now\(\)\}/);
+});
+
+test('BUG-013: EventModal e StoryViewer não mascaram erros de imagem com via.placeholder.com', () => {
+  const eventModal = read('components/EventModal.tsx');
+  const storyViewer = read('social/components/StoryViewer.tsx');
+  assert.doesNotMatch(eventModal, /via\.placeholder\.com/);
+  assert.doesNotMatch(storyViewer, /via\.placeholder\.com/);
+  assert.match(eventModal, /imgError/);
+});
+
+test('BUG-014: StoryViewer mantém stopPropagation no footer para não fechar/avançar story ao digitar', () => {
+  const storyViewer = read('social/components/StoryViewer.tsx');
+  assert.match(storyViewer, /Story Footer[\s\S]*?onClick=\{\(e\) => e\.stopPropagation\(\)\}/);
+});
+
+test('BUG-015: App.tsx limpa canal Realtime, usa userRef, restaura estado no popstate e trata backButton Android', () => {
+  const appTsx = read('App.tsx');
+  assert.match(appTsx, /userRef\.current = user/);
+  assert.match(appTsx, /supabase\.removeChannel\(notifChannel\)/);
+  assert.match(appTsx, /CapApp\.addListener\('backButton'/);
+  assert.match(appTsx, /setSelectedEvent\(e\.state\.event \?\? null\)/);
+});
+
+test('BUG-016: Navbar usa requestAnimationFrame e PullToRefresh permite scroll no desktop', () => {
+  const navbar = read('components/Navbar.tsx');
+  const ptr = read('components/PullToRefresh.tsx');
+  assert.match(navbar, /requestAnimationFrame/);
+  assert.doesNotMatch(navbar, /window\.addEventListener\('touchmove', handleScroll/);
+  assert.match(ptr, /if \(!isTouch\) \{\s*return \(\s*<div className=\{`w-full flex-1 overflow-y-auto min-h-0/);
+});
+
+test('BUG-017: MarketView reporta erros de upload e CreateAuctionFlow revoga ObjectURLs', () => {
+  const market = read('views/MarketView.tsx');
+  const auctionFlow = read('AuctionModule/components/CreateAuctionFlow.tsx');
+  assert.match(market, /failedFiles\.push/);
+  assert.match(auctionFlow, /URL\.revokeObjectURL/);
+});
+
+test('BUG-018: LoginView e SignUpView passam redirectURI obrigatório no SignInWithApple.authorize', () => {
+  const login = read('views/LoginView.tsx');
+  const signup = read('views/SignUpView.tsx');
+  assert.match(login, /SignInWithApple\.authorize\(\{[\s\S]*?redirectURI:/);
+  assert.match(signup, /SignInWithApple\.authorize\(\{[\s\S]*?redirectURI:/);
+});
+
+test('BUG-019: fallback do Supabase em lib/supabase.ts implementa removeChannel e removeAllChannels', () => {
+  const supa = read('lib/supabase.ts');
+  assert.match(supa, /removeChannel:\s*async\s*\(\)\s*=>/);
+  assert.match(supa, /removeAllChannels:\s*async\s*\(\)\s*=>/);
+  assert.match(supa, /unsubscribe:\s*async\s*\(\)\s*=>/);
+});
+
+test('BUG-020: EventsView e AdminView exibem eventos passados acinzentados, abas por ano e ocultação para Admin Master', () => {
+  const eventUtils = read('lib/eventUtils.ts');
+  assert.match(eventUtils, /export function getEventYear/);
+  assert.match(eventUtils, /export function isEventPast/);
+  assert.match(eventUtils, /export function getAvailableEventYears/);
+  assert.match(eventUtils, /export function getDefaultSelectedYear/);
+
+  const eventsView = read('views/EventsView.tsx');
+  assert.match(eventsView, /isEventPast\(event\)/);
+  assert.match(eventsView, /JÁ PASSOU/);
+  assert.match(eventsView, /OCULTO/);
+  assert.match(eventsView, /toggleHideEvent/);
+  assert.match(eventsView, /toggleHideYear/);
+  assert.match(eventsView, /if \(!isAdminMaster\)\s*\{\s*eventsQuery = eventsQuery\.eq\('is_paused', false\);\s*\}/);
+
+  const adminView = read('views/AdminView.tsx');
+  assert.match(adminView, /toggleHideEvent\(ev\.id, isHiddenEv\)/);
+  assert.match(adminView, /OCULTO/);
+});
+
+test('BUG-021: compartilhamento profissional +Vaquejada sem capacitor://localhost e trava de visitante em /v/:id', () => {
+  const viteCfg = read('vite.config.ts');
+  assert.doesNotMatch(viteCfg, /external:\s*\[['"]@capacitor\/share['"]\]/);
+
+  const shareUtil = read('modules/share/share-vaquejada.ts');
+  assert.match(shareUtil, /import \{ Share \} from '@capacitor\/share'/);
+  assert.match(shareUtil, /https:\/\/mais-vaquejada\.vercel\.app/);
+  assert.match(shareUtil, /\+Vaquejada/);
+  assert.doesNotMatch(shareUtil, /window\.alert|alert\(/);
+
+  const shareModal = read('components/ShareEventModal.tsx');
+  assert.match(shareModal, /WhatsApp/);
+  assert.match(shareModal, /Instagram/);
+  assert.match(shareModal, /TikTok/);
+  assert.match(shareModal, /Compartilhar com qualquer app/);
+
+  const appTsx = read('App.tsx');
+  assert.match(appTsx, /extractSharedEventId/);
+  assert.match(appTsx, /isSharedGuestLock/);
+  assert.match(appTsx, /window\.addEventListener\('arena_show_login'/);
+  assert.match(appTsx, /window\.addEventListener\('arena_share_event'/);
+  assert.match(appTsx, /<ShareEventModal/);
+
+  const loginModal = read('components/LoginRequiredModal.tsx');
+  assert.match(loginModal, /isSharedLock/);
+});
+
+test('BUG-022: módulos isolados features/stories, features/feed-post e shared ligados sem useToast ilegal no StoryBar', () => {
+  const storyBar = read('social/components/StoryBar.tsx');
+  assert.doesNotMatch(storyBar, /useToast\(/);
+  assert.doesNotMatch(storyBar, /captureAndPostStory/);
+  assert.match(storyBar, /import \{ StoryRing \} from '\.\.\/\.\.\/features\/stories'/);
+
+  const feedScreen = read('social/screens/SocialFeedScreen.tsx');
+  assert.match(feedScreen, /StoryCameraScreen/);
+  assert.match(feedScreen, /StoryViewerScreen/);
+  assert.match(feedScreen, /NewPostScreen/);
+  assert.match(feedScreen, /handleOpenIsolatedStoryFlow/);
+  assert.match(feedScreen, /handleOpenIsolatedFeedPostFlow/);
+
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(manifest, /android\.permission\.READ_MEDIA_IMAGES/);
+  assert.match(manifest, /android\.permission\.READ_EXTERNAL_STORAGE/);
+
+  assert.equal(fs.existsSync(path.join(root, 'features/stories/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'features/feed-post/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'shared/permissions/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'shared/media/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261210_stories_feed_isolation_security.sql')), true);
+});
+
+test('BUG-023: módulo isolado features/media-editor integrado ao Story e Feed com filtros, texto, localização e remoção EXIF', () => {
+  assert.equal(fs.existsSync(path.join(root, 'features/media-editor/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'features/media-editor/screens/MediaEditorScreen.tsx')), true);
+
+  const filtersCfg = read('features/media-editor/config/filters.config.ts');
+  for (const name of ['Original', 'Sertão', 'Pôr do sol', 'Couro', 'Vivo', 'P&B', 'Cinema', 'Suave', 'Noite', 'Poeira']) {
+    assert.match(filtersCfg, new RegExp(name.replace('&', '\\&')));
+  }
+
+  const fontsCfg = read('features/media-editor/config/fonts.config.ts');
+  assert.match(fontsCfg, /@fontsource\/outfit/);
+  assert.match(fontsCfg, /@fontsource\/rye/);
+  assert.match(fontsCfg, /@fontsource\/caveat/);
+
+  const storyCam = read('features/stories/screens/StoryCameraScreen.tsx');
+  assert.match(storyCam, /<MediaEditorScreen/);
+  assert.match(storyCam, /mode="story"/);
+
+  const newPost = read('features/feed-post/screens/NewPostScreen.tsx');
+  assert.match(newPost, /<MediaEditorScreen/);
+  assert.match(newPost, /mode="feed"/);
+
+  const permSvc = read('shared/permissions/permissionService.ts');
+  assert.match(permSvc, /'location'/);
+  assert.match(permSvc, /Geolocation/);
+
+  const twCfg = read('tailwind.config.js');
+  assert.match(twCfg, /\.\/features\/\*\*\//);
+  assert.match(twCfg, /\.\/shared\/\*\*\//);
+});
+
+test('iOS Info.plist mantém todas as 6 chaves de privacidade obrigatórias (AGENTS.md)', () => {
+  const plist = read('ios/App/App/Info.plist');
+  for (const key of [
+    'NSMicrophoneUsageDescription',
+    'NSCameraUsageDescription',
+    'NSPhotoLibraryUsageDescription',
+    'NSPhotoLibraryAddUsageDescription',
+    'NSLocationWhenInUseUsageDescription',
+    'NSLocationAlwaysAndWhenInUseUsageDescription',
+  ]) {
+    assert.match(plist, new RegExp(key));
+  }
+});

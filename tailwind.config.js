@@ -7,7 +7,9 @@ export default {
     "./views/**/*.{js,ts,jsx,tsx}",
     "./lib/**/*.{js,ts,jsx,tsx}",
     "./context/**/*.{js,ts,jsx,tsx}",
-    "./social/**/*.{js,ts,jsx,tsx}"
+    "./social/**/*.{js,ts,jsx,tsx}",
+    "./features/**/*.{js,ts,jsx,tsx}",
+    "./shared/**/*.{js,ts,jsx,tsx}"
   ],
   theme: {
     extend: {

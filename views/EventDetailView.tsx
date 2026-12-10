@@ -4,13 +4,16 @@ import { View } from '../types';
 import { supabase } from '../lib/supabase';
 import GuestCTA from '../components/GuestCTA';
 
+import { shareVaquejada } from '@/modules/share/share-vaquejada';
+
 interface EventDetailViewProps {
   event: EventItem | null;
   user: User | null;
   onBack: () => void;
+  isSharedGuest?: boolean;
 }
 
-const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }) => {
+const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack, isSharedGuest = false }) => {
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [presenceCount, setPresenceCount] = useState(0);
@@ -164,10 +167,19 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
 
   const allImages = useMemo(() => {
     const list: string[] = [];
-    if (event.imageUrl) list.push(event.imageUrl);
+    const cover = event.imageUrl || event.image_url;
+    if (cover) list.push(cover);
     if (Array.isArray(event.galeria_urls)) list.push(...event.galeria_urls);
     return Array.from(new Set(list)).filter(Boolean);
   }, [event]);
+
+  const handleLockedOrNavigate = (callback: () => void) => {
+    if (isSharedGuest) {
+      window.dispatchEvent(new CustomEvent('arena_show_login'));
+      return;
+    }
+    callback();
+  };
 
   return (
     <div className="flex-1 bg-[#0F0A05] overflow-y-auto pb-40 animate-in fade-in duration-300 overflow-x-hidden">
@@ -182,8 +194,16 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
           }}
         >
           {allImages.map((img, idx) => (
-            <div key={idx} className="w-full h-full shrink-0 snap-center relative" onClick={() => setFullscreenImage(img)}>
-              <img src={img} className="w-full h-full object-cover" alt="Banner" />
+            <div key={idx} className="w-full h-full shrink-0 snap-center relative bg-neutral-900" onClick={() => setFullscreenImage(img)}>
+              <img
+                src={img}
+                className="w-full h-full object-cover"
+                alt="Banner"
+                onError={(e) => {
+                  console.error('[EventDetailView] Falha ao carregar imagem do evento:', event?.title, img);
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
               <div className="absolute inset-0 bg-gradient-to-t from-[#0F0A05] via-transparent to-black/60" />
             </div>
           ))}
@@ -211,12 +231,20 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
           </div>
         )}
 
-        {/* Status Badge */}
-        <div className="absolute top-6 right-6 z-30">
+        {/* Status Badge + Share */}
+        <div className="absolute top-6 right-6 z-30 flex items-center gap-2">
           <div className={`${status.color} px-4 py-2 rounded-full flex items-center gap-2 shadow-lg shadow-black/40`}>
             <span className="material-icons text-[8px] text-white leading-none">{status.icon}</span>
             <span className="text-[10px] font-black uppercase tracking-widest text-white leading-none">{status.label}</span>
           </div>
+          <button
+            type="button"
+            onClick={() => shareVaquejada(event)}
+            title="Compartilhar vaquejada"
+            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-xl border border-white/15 flex items-center justify-center text-white active:scale-90 transition-all shadow-lg"
+          >
+            <span className="material-icons text-lg">share</span>
+          </button>
         </div>
       </div>
 
@@ -235,9 +263,9 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
           {/* Botão de Resultado se disponível */}
           {hasResultId && (
             <button 
-              onClick={() => window.dispatchEvent(new CustomEvent('arena_navigate', { 
+              onClick={() => handleLockedOrNavigate(() => window.dispatchEvent(new CustomEvent('arena_navigate', { 
                 detail: { view: View.RESULT_DETAIL, resultId: hasResultId } 
-              }))}
+              })))}
               className="w-full mb-8 bg-[#1A1108] border-2 border-[#D4AF37] rounded-[24px] p-5 flex items-center justify-between group active:scale-95 transition-all shadow-xl shadow-[#D4AF37]/10"
             >
               <div className="flex items-center gap-4">
@@ -259,7 +287,7 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
           <div className="w-full">
             <div className="bg-white/5 border border-white/10 rounded-3xl p-4 flex flex-col justify-center">
               <p className="text-[8px] font-black uppercase text-[#ECA413] tracking-widest mb-1">📅 Data do Evento</p>
-              <p className="text-lg font-black text-white">{(event.date?.day || '--')} de {(event.date?.month || '--')}</p>
+              <p className="text-lg font-black text-white">{(event.date?.day || event.date_day || '--')} de {(event.date?.month || event.date_month || '--')}</p>
             </div>
           </div>
 
@@ -278,7 +306,32 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack }
           </div>
         </div>
 
-        <GuestCTA user={user} />
+        {isSharedGuest ? (
+          <div className="mb-6 rounded-[28px] bg-[#1A1108] border border-[#D4AF37]/30 p-5 shadow-xl">
+            <p className="text-[9px] font-black uppercase tracking-[0.2em] text-[#D4AF37] mb-1">Convite +Vaquejada</p>
+            <p className="text-xs text-white/75 leading-relaxed mb-4">
+              Você está visualizando esta vaquejada compartilhada. Crie sua conta gratuita para explorar mais eventos, calendário completo e participar da Arena.
+            </p>
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('arena_navigate', { detail: { view: View.SIGNUP } }))}
+                className="flex-1 py-3 rounded-2xl bg-gradient-to-r from-[#D4AF37] to-[#ECA413] text-black font-black text-[10px] uppercase tracking-widest active:scale-95 transition-all"
+              >
+                Criar Conta
+              </button>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('arena_navigate', { detail: { view: View.LOGIN } }))}
+                className="flex-1 py-3 rounded-2xl bg-white/5 border border-white/15 text-white font-black text-[10px] uppercase tracking-widest active:scale-95 transition-all"
+              >
+                Entrar
+              </button>
+            </div>
+          </div>
+        ) : (
+          <GuestCTA user={user} />
+        )}
 
         {/* Presença e Social */}
         <div className="bg-gradient-to-br from-[#ECA413] to-[#B87D0B] rounded-[40px] p-8 shadow-2xl mb-8 relative overflow-hidden group">

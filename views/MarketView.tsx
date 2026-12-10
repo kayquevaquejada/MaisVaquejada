@@ -266,6 +266,7 @@ const MarketView: React.FC<MarketViewProps> = ({ user, forceShowWizard = false, 
         if (!files || files.length === 0) return;
 
         setIsUploading(true);
+        const failedFiles: string[] = [];
         try {
             for (let i = 0; i < files.length; i++) {
                 const file = files[i];
@@ -282,14 +283,22 @@ const MarketView: React.FC<MarketViewProps> = ({ user, forceShowWizard = false, 
                     contentType: file.type,
                     upsert: true
                 });
-                if (uploadError) continue;
+                if (uploadError) {
+                    console.error('[MarketView] Erro no upload da imagem:', file.name, uploadError);
+                    failedFiles.push(file.name);
+                    continue;
+                }
 
                 const { data: { publicUrl } } = supabase.storage.from('vaquejadas').getPublicUrl(fileName);
                 setAdData(prev => ({ ...prev, photos: [...prev.photos, publicUrl] }));
             }
+            if (failedFiles.length > 0) {
+                alert(`Não foi possível enviar ${failedFiles.length} foto(s): ${failedFiles.join(', ')}. Verifique sua conexão e tente novamente.`);
+            }
         } catch (error: any) {
             alert("Erro ao processar fotos: " + error.message);
         } finally {
+            e.target.value = '';
             setIsUploading(false);
         }
     };

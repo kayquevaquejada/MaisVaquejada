@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { EventItem, Circuito, View } from '../types';
 import { supabase } from '../lib/supabase';
 import AdsCarousel from '../components/AdsCarousel';
@@ -6,8 +6,15 @@ import EventModal from '../components/EventModal';
 import CircuitPanel from '../components/CircuitPanel';
 import GuestCTA from '../components/GuestCTA';
 import { VaquejadaCalendar } from '../components/VaquejadaCalendar';
-import { shareVaquejada } from '../lib/share-vaquejada';
+import { shareVaquejada } from '@/modules/share/share-vaquejada';
 import { CalendarEventsSheet } from '../components/CalendarEventsSheet';
+import {
+  getEventYear,
+  isEventPast,
+  isAdminMasterUser,
+  getAvailableEventYears,
+  getDefaultSelectedYear,
+} from '../lib/eventUtils';
 
 const MOCK_CIRCUITS: Circuito[] = [
   { id: 'todos', nome: 'Todos os circuitos', slug: 'todos', ativo: true, destaque: true, ordem: 0 },
@@ -76,6 +83,10 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
   const [hasOrderChanges, setHasOrderChanges] = useState(false);
   const [loading, setLoading] = useState(true);
   const longPressTimer = React.useRef<any>(null);
+  const isAdminMaster = isAdminMasterUser(user);
+  const [selectedYear, setSelectedYear] = useState<number | 'ALL'>(new Date().getFullYear());
+  const [togglingHideId, setTogglingHideId] = useState<string | null>(null);
+  const [togglingYearHide, setTogglingYearHide] = useState(false);
 
   const [selectedState, setSelectedState] = useState('');
   const [selectedCircuit, setSelectedCircuit] = useState('todos');
@@ -120,10 +131,15 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
     }, 8000);
 
     try {
-      const { data: eventsData, error: eventsError } = await supabase
+      let eventsQuery = supabase
         .from('events')
-        .select('*')
-        .eq('is_paused', false)
+        .select('*');
+
+      if (!isAdminMaster) {
+        eventsQuery = eventsQuery.eq('is_paused', false);
+      }
+
+      const { data: eventsData, error: eventsError } = await eventsQuery
         .order('display_order', { ascending: true });
 
       if (eventsError) throw eventsError;
@@ -135,7 +151,7 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
               imageUrl: ev.image_url,
               date: { month: ev.date_month, day: ev.date_day }
           }));
-          setEvents(mapped.length > 0 ? mapped : INITIAL_EVENTS);
+          setEvents(mapped);
 
           const { data: likesData } = await supabase.from('event_likes').select('event_id');
           const counts: Record<string, number> = {};
@@ -181,7 +197,74 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [isAdminMaster]);
+
+  const availableYears = useMemo(
+    () => getAvailableEventYears(events, isAdminMaster),
+    [events, isAdminMaster]
+  );
+
+  useEffect(() => {
+    if (availableYears.length === 0) return;
+    if (selectedYear !== 'ALL' && !availableYears.includes(selectedYear)) {
+      setSelectedYear(getDefaultSelectedYear(availableYears));
+    }
+  }, [availableYears, selectedYear]);
+
+  const toggleHideEvent = async (eventItem: any, e?: React.MouseEvent) => {
+    if (e) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+    if (!isAdminMaster || togglingHideId) return;
+
+    const nextPaused = !Boolean(eventItem.is_paused);
+    setTogglingHideId(eventItem.id);
+    setEvents(prev => prev.map(ev => ev.id === eventItem.id ? { ...ev, is_paused: nextPaused } : ev));
+    setEventsOnSelectedDate(prev => prev.map(ev => ev.id === eventItem.id ? { ...ev, is_paused: nextPaused } : ev));
+
+    try {
+      const { error } = await supabase
+        .from('events')
+        .update({ is_paused: nextPaused })
+        .eq('id', eventItem.id);
+      if (error) throw error;
+    } catch (err: any) {
+      setEvents(prev => prev.map(ev => ev.id === eventItem.id ? { ...ev, is_paused: !nextPaused } : ev));
+      setEventsOnSelectedDate(prev => prev.map(ev => ev.id === eventItem.id ? { ...ev, is_paused: !nextPaused } : ev));
+      alert('Erro ao atualizar visibilidade: ' + (err?.message || 'tente novamente.'));
+    } finally {
+      setTogglingHideId(null);
+    }
+  };
+
+  const toggleHideYear = async (year: number, hideAll: boolean) => {
+    if (!isAdminMaster || togglingYearHide) return;
+    const targetIds = events
+      .filter(ev => getEventYear(ev) === year && Boolean(ev.is_paused) !== hideAll)
+      .map(ev => ev.id);
+    if (targetIds.length === 0) return;
+
+    setTogglingYearHide(true);
+    const prevEvents = events;
+    const prevAgenda = eventsOnSelectedDate;
+    setEvents(prev => prev.map(ev => targetIds.includes(ev.id) ? { ...ev, is_paused: hideAll } : ev));
+    setEventsOnSelectedDate(prev => prev.map(ev => targetIds.includes(ev.id) ? { ...ev, is_paused: hideAll } : ev));
+
+    try {
+      const { error } = await supabase
+        .from('events')
+        .update({ is_paused: hideAll })
+        .in('id', targetIds);
+      if (error) throw error;
+    } catch (err: any) {
+      setEvents(prevEvents);
+      setEventsOnSelectedDate(prevAgenda);
+      alert('Erro ao atualizar visibilidade do ano ' + year + ': ' + (err?.message || 'tente novamente.'));
+    } finally {
+      setTogglingYearHide(false);
+    }
+  };
 
   const toggleFavorite = async (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -211,17 +294,22 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
       e.preventDefault();
     }
     // Use centralized sharing utility for consistent behavior across platforms
-    await import('../src/lib/share-vaquejada').then(mod => mod.shareVaquejada(event));
+    await import('@/modules/share').then(mod => mod.shareVaquejada(event));
   };
 
   const filteredEvents = (events || []).filter(e => {
     if (!e) return false;
+    if (!isAdminMaster && e.is_paused) return false;
     const location = (e.location || '').toUpperCase();
     const title = (e.title || '').toLowerCase();
     const matchesState = !selectedState || new RegExp(`\\b${selectedState}\\b`).test(location);
     const matchesSearch = searchQuery === '' || location.toLowerCase().includes(searchQuery.toLowerCase()) || title.includes(searchQuery.toLowerCase());
     const matchesCircuit = selectedCircuit === 'todos' || e.circuitoId === selectedCircuit;
-    return matchesState && matchesSearch && matchesCircuit;
+    const matchesYear =
+      selectedYear === 'ALL' ||
+      availableYears.length === 0 ||
+      getEventYear(e) === selectedYear;
+    return matchesState && matchesSearch && matchesCircuit && matchesYear;
   });
 
   const handleCardClick = (event: EventItem) => {
@@ -403,22 +491,43 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
 
                   {eventsOnSelectedDate.length > 0 ? (
                     <div className="space-y-3">
-                      {eventsOnSelectedDate.map(ev => (
-                        <div 
-                          key={`agenda-${ev.id}`}
-                          onClick={() => handleCardClick(ev)}
-                          className="flex items-center gap-4 bg-white/5 p-3 rounded-2xl border border-white/5 active:scale-[0.98] transition-transform"
-                        >
-                          <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
-                            <img src={ev.imageUrl || ev.image_url} className="w-full h-full object-cover" alt="" />
+                      {eventsOnSelectedDate.map(ev => {
+                        const isPastAgenda = isEventPast(ev);
+                        const isHiddenAgenda = Boolean(ev.is_paused);
+                        const isMutedAgenda = isPastAgenda || isHiddenAgenda;
+                        return (
+                          <div 
+                            key={`agenda-${ev.id}`}
+                            onClick={() => handleCardClick(ev)}
+                            className={`flex items-center gap-4 p-3 rounded-2xl border active:scale-[0.98] transition-transform ${
+                              isMutedAgenda
+                                ? 'bg-neutral-400/15 border-neutral-300/25 opacity-80'
+                                : 'bg-white/5 border-white/5'
+                            }`}
+                          >
+                            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                              <img
+                                src={ev.imageUrl || ev.image_url}
+                                className={`w-full h-full object-cover ${isMutedAgenda ? 'grayscale opacity-60' : ''}`}
+                                alt=""
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-2">
+                                <h4 className={`font-black text-sm uppercase truncate ${isMutedAgenda ? 'text-neutral-200' : 'text-white'}`}>{ev.title}</h4>
+                                {isHiddenAgenda && isAdminMaster && (
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-900 text-[8px] font-black uppercase tracking-wider">Oculto</span>
+                                )}
+                                {!isHiddenAgenda && isPastAgenda && (
+                                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-neutral-300/20 text-neutral-200 text-[8px] font-black uppercase tracking-wider">Já passou</span>
+                                )}
+                              </div>
+                              <p className="text-white/40 text-[10px] font-bold truncate">{ev.park} • {ev.location}</p>
+                            </div>
+                            <span className={`material-icons text-sm ${isMutedAgenda ? 'text-neutral-300' : 'text-[#D4AF37]'}`}>chevron_right</span>
                           </div>
-                          <div className="flex-1 min-w-0">
-                            <h4 className="text-white font-black text-sm uppercase truncate">{ev.title}</h4>
-                            <p className="text-white/40 text-[10px] font-bold truncate">{ev.park} • {ev.location}</p>
-                          </div>
-                          <span className="material-icons text-[#D4AF37] text-sm">chevron_right</span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <div className="py-8 text-center border border-dashed border-white/10 rounded-2xl">
@@ -436,68 +545,231 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
           }
 
           if (blockId === 'list') {
+            const activeYearNumber = typeof selectedYear === 'number' ? selectedYear : null;
+            const selectedYearEvents = activeYearNumber
+              ? events.filter(ev => getEventYear(ev) === activeYearNumber)
+              : [];
+            const allSelectedYearHidden =
+              activeYearNumber !== null &&
+              selectedYearEvents.length > 0 &&
+              selectedYearEvents.every(ev => Boolean(ev.is_paused));
+
             return (
-              <div key="list" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 relative z-0">
-                {filteredEvents.map((event) => {
-                  const isFav = favorites.includes(event.id);
-                  const isDragging = draggedId === event.id;
-                  
-                  return (
-                    <div 
-                      key={event.id} 
-                      data-event-id={event.id}
-                      onClick={() => handleCardClick(event)} 
-                      draggable={user?.isMaster}
-                      onDragStart={() => handleDragStart(event.id)}
-                      onDragOver={(e) => handleDragOver(e, event.id)}
-                      onDragEnd={() => setDraggedId(null)}
-                      className={`group relative bg-[#1A1108] rounded-[32px] overflow-hidden shadow-2xl border transition-all duration-300 ${isDragging ? 'opacity-40 scale-95 border-[#ECA413] z-50' : 'border-white/5 hover:-translate-y-1'}`}
-                    >
-                      {user?.isMaster && (
-                        <div className={`absolute top-5 left-5 z-30 w-8 h-8 rounded-full flex items-center justify-center border shadow-lg transition-all ${isReordering ? 'bg-[#ECA413] border-[#ECA413] text-black animate-pulse' : 'bg-black/60 backdrop-blur-md border-white/20 text-white/50'}`}>
-                          <span className="material-icons text-sm">{isReordering ? 'touch_app' : 'reorder'}</span>
-                        </div>
-                      )}
-                      
-                      <div className="relative h-[280px] w-full overflow-hidden">
-                        <img src={event.imageUrl} className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" alt={event.title} />
-                        <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/30 to-[#1A1108]"></div>
-                        {event.is_highlight && (
-                          <div className={`absolute top-5 ${user?.isMaster ? 'left-16' : 'left-5'} bg-[#D4AF37]/90 px-2.5 py-1 rounded-lg text-[9px] font-black text-background-dark shadow-lg transition-all`}>
-                            OFFICIAL
-                          </div>
+              <div key="list" className="space-y-5 relative z-0">
+                {/* Abas de Ano das Vaquejadas */}
+                {(availableYears.length > 0 || isAdminMaster) && (
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar py-1">
+                        {availableYears.map((year) => {
+                          const yearEvents = events.filter(ev => getEventYear(ev) === year && (isAdminMaster || !ev.is_paused));
+                          const yearAllHidden = isAdminMaster && yearEvents.length > 0 && yearEvents.every(ev => Boolean(ev.is_paused));
+                          const isSelectedYear = selectedYear === year;
+
+                          return (
+                            <button
+                              key={`year-tab-${year}`}
+                              type="button"
+                              onClick={() => setSelectedYear(year)}
+                              className={`h-9 px-4 rounded-full font-black text-[11px] uppercase tracking-widest whitespace-nowrap transition-all border flex items-center gap-1.5 ${
+                                isSelectedYear
+                                  ? yearAllHidden
+                                    ? 'bg-neutral-300 border-neutral-200 text-neutral-900 shadow-lg'
+                                    : 'bg-[#D4AF37] border-[#D4AF37] text-background-dark shadow-lg shadow-[#D4AF37]/20'
+                                  : yearAllHidden
+                                    ? 'bg-neutral-400/15 border-neutral-300/30 text-neutral-300'
+                                    : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                              }`}
+                            >
+                              <span className="material-icons text-[14px] leading-none">calendar_today</span>
+                              <span>{year}</span>
+                              {yearAllHidden && (
+                                <span className="text-[8px] px-1.5 py-0.5 rounded-full bg-neutral-900/20 font-black">
+                                  OCULTO
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+
+                        {availableYears.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedYear('ALL')}
+                            className={`h-9 px-4 rounded-full font-black text-[11px] uppercase tracking-widest whitespace-nowrap transition-all border flex items-center ${
+                              selectedYear === 'ALL'
+                                ? 'bg-[#D4AF37] border-[#D4AF37] text-background-dark'
+                                : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                            }`}
+                          >
+                            Todas
+                          </button>
                         )}
-                        <div className="absolute top-5 right-5 bg-black/60 rounded-2xl px-4 py-2 text-center border border-white/10">
-                          <p className="text-[8px] font-black text-white/50 uppercase mb-1">{event.date.month || event.date_month}</p>
-                          <p className="text-lg font-black text-white">{event.date.day || event.date_day}</p>
-                        </div>
-                        <div className="absolute top-[160px] right-5 flex flex-col gap-3 z-20">
-                          <div className="flex flex-col items-center gap-0.5">
-                            <button onClick={(e) => toggleFavorite(event.id, e)} className={`w-11 h-11 rounded-2xl flex items-center justify-center backdrop-blur-xl border border-white/20 ${isFav ? 'bg-[#D4AF37] text-black' : 'bg-black/40 text-white'}`}><span className="material-icons text-xl">{isFav ? 'favorite' : 'favorite_border'}</span></button>
-                            {(likesCount[event.id] || 0) > 0 && (
-                              <span className="text-[10px] font-black text-white drop-shadow-lg">{likesCount[event.id]}</span>
+                      </div>
+
+                      {isAdminMaster && activeYearNumber !== null && selectedYearEvents.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={togglingYearHide}
+                          onClick={() => toggleHideYear(activeYearNumber, !allSelectedYearHidden)}
+                          className={`px-3.5 py-2 rounded-full text-[10px] font-black uppercase tracking-widest border flex items-center gap-1.5 transition-all active:scale-95 ${
+                            allSelectedYearHidden
+                              ? 'bg-neutral-200 text-neutral-900 border-neutral-100 shadow-lg'
+                              : 'bg-white/5 border-white/15 text-neutral-200 hover:bg-white/10'
+                          }`}
+                        >
+                          <span className="material-icons text-sm">
+                            {allSelectedYearHidden ? 'visibility' : 'visibility_off'}
+                          </span>
+                          <span>
+                            {allSelectedYearHidden
+                              ? `Mostrar ${activeYearNumber}`
+                              : `Ocultar ${activeYearNumber}`}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {filteredEvents.length === 0 ? (
+                  <div className="py-14 px-6 text-center rounded-[32px] bg-white/5 border border-dashed border-white/10">
+                    <span className="material-icons text-3xl text-white/20 mb-2">event_busy</span>
+                    <p className="text-white/50 text-xs font-black uppercase tracking-widest">
+                      Nenhuma vaquejada disponível nesta aba
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 relative z-0">
+                    {filteredEvents.map((event) => {
+                      const isFav = favorites.includes(event.id);
+                      const isDragging = draggedId === event.id;
+                      const isPast = isEventPast(event);
+                      const isHidden = Boolean(event.is_paused);
+                      const isMuted = isPast || isHidden;
+                      
+                      return (
+                        <div 
+                          key={event.id} 
+                          data-event-id={event.id}
+                          onClick={() => handleCardClick(event)} 
+                          draggable={isAdminMaster}
+                          onDragStart={() => handleDragStart(event.id)}
+                          onDragOver={(e) => handleDragOver(e, event.id)}
+                          onDragEnd={() => setDraggedId(null)}
+                          className={`group relative rounded-[32px] overflow-hidden shadow-2xl border transition-all duration-300 ${
+                            isDragging
+                              ? 'opacity-40 scale-95 border-[#ECA413] z-50'
+                              : isMuted
+                                ? 'bg-[#2A2A2D] border-neutral-300/30 opacity-85 hover:-translate-y-1'
+                                : 'bg-[#1A1108] border-white/5 hover:-translate-y-1'
+                          }`}
+                        >
+                          <div className="absolute top-5 left-5 z-30 flex items-center gap-1.5 flex-wrap max-w-[58%]">
+                            {isAdminMaster && (
+                              <>
+                                <div className={`w-8 h-8 rounded-full flex items-center justify-center border shadow-lg transition-all ${isReordering ? 'bg-[#ECA413] border-[#ECA413] text-black animate-pulse' : 'bg-black/60 backdrop-blur-md border-white/20 text-white/60'}`}>
+                                  <span className="material-icons text-sm">{isReordering ? 'touch_app' : 'reorder'}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={togglingHideId === event.id}
+                                  title={isHidden ? 'Reexibir vaquejada para usuários' : 'Ocultar vaquejada dos usuários'}
+                                  onClick={(e) => toggleHideEvent(event, e)}
+                                  className={`w-8 h-8 rounded-full flex items-center justify-center border shadow-lg transition-all active:scale-90 ${
+                                    isHidden
+                                      ? 'bg-neutral-200 border-neutral-100 text-neutral-900'
+                                      : 'bg-black/60 backdrop-blur-md border-white/20 text-white/80 hover:border-[#ECA413] hover:text-[#ECA413]'
+                                  }`}
+                                >
+                                  <span className="material-icons text-sm">{isHidden ? 'visibility' : 'visibility_off'}</span>
+                                </button>
+                              </>
+                            )}
+                            {event.is_highlight && (
+                              <div className={`px-2.5 py-1 rounded-lg text-[9px] font-black shadow-lg transition-all ${
+                                isMuted
+                                  ? 'bg-neutral-300/80 text-neutral-900'
+                                  : 'bg-[#D4AF37]/90 text-background-dark'
+                              }`}>
+                                OFFICIAL
+                              </div>
                             )}
                           </div>
-                          <button onClick={(e) => handleShare(event, e)} className="w-11 h-11 rounded-2xl bg-black/40 backdrop-blur-xl border border-white/20 text-white"><span className="material-icons text-xl">share</span></button>
-                        </div>
-                      </div>
-                      <div className="px-7 pb-8 -mt-6 relative z-10">
-                        <h3 className="text-xl font-black text-white uppercase tracking-tighter italic truncate">{event.title}</h3>
-                        <p className="text-sm font-bold text-white/80 truncate mt-1">{event.park}</p>
-                        <div className="flex items-center justify-between pt-1">
-                          <div className="flex items-center gap-1.5 text-white/60">
-                            <span className="material-icons text-xs text-[#D4AF37]">place</span>
-                            <span className="text-[10px] font-black uppercase tracking-widest truncate">{event.location}</span>
+                          
+                          <div className="relative h-[280px] w-full overflow-hidden bg-neutral-900">
+                            <img
+                              src={event.imageUrl}
+                              loading="lazy"
+                              className={`w-full h-full object-cover transition-transform duration-700 group-hover:scale-110 ${
+                                isMuted ? 'grayscale opacity-55 brightness-95' : ''
+                              }`}
+                              alt={event.title}
+                              onError={(e) => {
+                                console.error('[EventsView] Falha ao carregar cartaz:', event.title, event.imageUrl);
+                                const el = e.currentTarget;
+                                el.style.display = 'none';
+                              }}
+                            />
+                            <div className={`absolute inset-0 ${
+                              isMuted
+                                ? 'bg-gradient-to-b from-neutral-300/15 via-neutral-700/35 to-[#2A2A2D]'
+                                : 'bg-gradient-to-b from-black/10 via-black/30 to-[#1A1108]'
+                            }`}></div>
+
+                            <div className={`absolute top-5 right-5 rounded-2xl px-4 py-2 text-center border ${
+                              isMuted
+                                ? 'bg-neutral-300/20 backdrop-blur-md border-neutral-200/30'
+                                : 'bg-black/60 border-white/10'
+                            }`}>
+                              <p className={`text-[8px] font-black uppercase mb-1 ${isMuted ? 'text-neutral-200/80' : 'text-white/50'}`}>{event.date.month || event.date_month}</p>
+                              <p className={`text-lg font-black ${isMuted ? 'text-neutral-100' : 'text-white'}`}>{event.date.day || event.date_day}</p>
+                            </div>
+                            <div className="absolute top-[160px] right-5 flex flex-col gap-3 z-20">
+                              <div className="flex flex-col items-center gap-0.5">
+                                <button onClick={(e) => toggleFavorite(event.id, e)} className={`w-11 h-11 rounded-2xl flex items-center justify-center backdrop-blur-xl border border-white/20 ${isFav ? 'bg-[#D4AF37] text-black' : 'bg-black/40 text-white'}`}><span className="material-icons text-xl">{isFav ? 'favorite' : 'favorite_border'}</span></button>
+                                {(likesCount[event.id] || 0) > 0 && (
+                                  <span className="text-[10px] font-black text-white drop-shadow-lg">{likesCount[event.id]}</span>
+                                )}
+                              </div>
+                              <button onClick={(e) => handleShare(event, e)} className="w-11 h-11 rounded-2xl bg-black/40 backdrop-blur-xl border border-white/20 text-white"><span className="material-icons text-xl">share</span></button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1 text-white/50">
-                            <span className="material-icons text-sm text-[#D4AF37]">favorite</span>
-                            <span className="text-[10px] font-black">{likesCount[event.id] || 0}</span>
+                          <div className="px-4 sm:px-6 pb-6 -mt-6 relative z-10">
+                            <h3 className={`text-lg font-black uppercase tracking-tighter italic truncate ${isMuted ? 'text-neutral-200' : 'text-white'}`}>{event.title}</h3>
+                            <p className={`text-xs font-bold truncate mt-1 ${isMuted ? 'text-neutral-300/80' : 'text-white/80'}`}>{event.park}</p>
+                            <div className="flex items-center justify-between pt-1">
+                              <div className={`flex items-center gap-1.5 min-w-0 ${isMuted ? 'text-neutral-300/70' : 'text-white/60'}`}>
+                                <span className={`material-icons text-xs shrink-0 ${isMuted ? 'text-neutral-300' : 'text-[#D4AF37]'}`}>place</span>
+                                <span className="text-[10px] font-black uppercase tracking-widest truncate">{event.location}</span>
+                              </div>
+                              <div className={`flex items-center gap-1 shrink-0 ${isMuted ? 'text-neutral-300/60' : 'text-white/50'}`}>
+                                <span className={`material-icons text-sm ${isMuted ? 'text-neutral-300' : 'text-[#D4AF37]'}`}>favorite</span>
+                                <span className="text-[10px] font-black">{likesCount[event.id] || 0}</span>
+                              </div>
+                            </div>
+                            {(isHidden || isPast) && (
+                              <div className="flex items-center gap-1.5 flex-wrap mt-2.5">
+                                {isHidden && isAdminMaster && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-200 text-neutral-900 text-[8px] font-black uppercase tracking-widest shadow">
+                                    <span className="material-icons text-[10px]">visibility_off</span>
+                                    OCULTO
+                                  </span>
+                                )}
+                                {isPast && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-300/20 border border-neutral-200/35 text-neutral-100 text-[8px] font-black uppercase tracking-widest">
+                                    <span className="material-icons text-[10px]">history</span>
+                                    JÁ PASSOU
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
-                      </div>
-                    </div>
-                  );
-                })}
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
           }

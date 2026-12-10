@@ -1,14 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { ResultItem, ResultCategory, ResultLine, View } from '../types';
+import { ResultItem, ResultCategory, ResultLine, View, User } from '../types';
 import { supabase } from '../lib/supabase';
 import GuestCTA from '../components/GuestCTA';
 
 interface ResultDetailViewProps {
   resultId?: string;
+  user?: User | null;
   onBack: () => void;
 }
 
-const ResultDetailView: React.FC<ResultDetailViewProps> = ({ resultId, onBack }) => {
+const ResultDetailView: React.FC<ResultDetailViewProps> = ({ resultId, user = null, onBack }) => {
   const [result, setResult] = useState<ResultItem | null>(null);
   const [categories, setCategories] = useState<ResultCategory[]>([]);
   const [lines, setLines] = useState<ResultLine[]>([]);

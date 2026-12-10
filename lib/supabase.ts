@@ -98,6 +98,7 @@ try {
     auth: { 
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
       getSession: async () => ({ data: { session: null }, error: e }),
+      getUser: async () => ({ data: { user: null }, error: e }),
       signOut: async () => ({ error: null }),
       setSession: async () => ({ error: null })
     },
@@ -110,10 +111,16 @@ try {
         order: () => ({ select: () => ({}) }) 
       }) 
     }),
-    channel: () => ({
-      on: () => ({ subscribe: () => ({}) }),
-      subscribe: () => ({})
-    })
+    channel: () => {
+      const ch: any = {
+        on: () => ch,
+        subscribe: () => ch,
+        unsubscribe: async () => 'ok',
+      };
+      return ch;
+    },
+    removeChannel: async () => 'ok',
+    removeAllChannels: async () => []
   };
 }
 

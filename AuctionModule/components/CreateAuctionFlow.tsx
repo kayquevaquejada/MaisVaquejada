@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { User } from '../../types';
 import { AuctionAnimal, Auction } from '../types';
 import { useAuction } from '../hooks/useAuction';
@@ -81,6 +81,16 @@ const CreateAuctionFlow: React.FC<CreateAuctionFlowProps> = ({ user, onClose, on
 
     const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
     const [uploadProgress, setUploadProgress] = useState(0);
+
+    const previewUrls = useMemo(() => {
+        return selectedFiles.map(file => URL.createObjectURL(file));
+    }, [selectedFiles]);
+
+    useEffect(() => {
+        return () => {
+            previewUrls.forEach(url => URL.revokeObjectURL(url));
+        };
+    }, [previewUrls]);
 
     const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files) {
@@ -240,7 +250,7 @@ const CreateAuctionFlow: React.FC<CreateAuctionFlowProps> = ({ user, onClose, on
                             <div className="grid grid-cols-2 gap-4">
                                 {selectedFiles.map((file, i) => (
                                     <div key={i} className="relative aspect-square rounded-3xl overflow-hidden border border-white/5 group">
-                                        <img src={URL.createObjectURL(file)} className="w-full h-full object-cover" alt="" />
+                                        <img src={previewUrls[i]} className="w-full h-full object-cover" alt="" />
                                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                                             <button onClick={() => removeFile(i)} className="w-10 h-10 bg-red-600 rounded-full flex items-center justify-center text-white">
                                                 <span className="material-icons">delete</span>
@@ -284,7 +294,7 @@ const CreateAuctionFlow: React.FC<CreateAuctionFlowProps> = ({ user, onClose, on
                         <div className="bg-white/5 rounded-[40px] p-8 border border-white/10">
                             <div className="flex gap-6 mb-8">
                                 <div className="w-24 h-24 rounded-3xl overflow-hidden shrink-0">
-                                    <img src={selectedFiles[0] ? URL.createObjectURL(selectedFiles[0]) : ''} className="w-full h-full object-cover" alt="" />
+                                    <img src={previewUrls[0] || ''} className="w-full h-full object-cover" alt="" />
                                 </div>
                                 <div>
                                     <h2 className="text-white text-2xl font-black uppercase italic tracking-tighter">{animalData.name}</h2>

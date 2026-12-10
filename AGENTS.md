@@ -13,3 +13,9 @@ Este arquivo documenta regras críticas para evitar quebras no build e na abertu
    - A ausência de qualquer chave usada por webview/plugins causa crash imediato por `TCC` (`__TCC_CRASHING_DUE_TO_PRIVACY_VIOLATION__`).
 3. **Capacitor Sync em CI/Codemagic:** manter `export CAPACITOR_HOME=$(pwd)/.capacitor` antes de `npx cap sync ios` para evitar erro `EPERM` em `~/Library/Preferences/capacitor/sysconfig.json`.
 4. **Diagnóstico de crash iOS:** antes de alterar código JS ou plugins aleatoriamente, verificar o `.ips` mais recente do aparelho (ex.: `Exception Type`, `Termination Reason`, `faultingThread`).
+
+## Regra de Consulta de Auditoria
+
+- Antes de modificar qualquer funcionalidade, **consultar** `docs/BUG_LEDGER.md` e `docs/QUALITY_BASELINE.md`.
+- Registrar cada alteração como um novo bug ou atualização de baseline, incluindo causa, correção e passos de teste.
+- Não introduzir mudanças sem validar contra a baseline e atualizar o ledger.

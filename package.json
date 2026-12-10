@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "npx vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@capacitor-community/apple-sign-in": "^7.1.0",
@@ -19,7 +20,14 @@
     "@capacitor/ios": "^8.3.1",
     "@capacitor/preferences": "^8.0.1",
     "@capacitor/push-notifications": "^8.0.3",
+    "@capacitor/share": "^8.0.3",
     "@capawesome/capacitor-app-update": "^8.0.3",
+    "@fontsource/anton": "^5.3.1",
+    "@fontsource/caveat": "^5.3.1",
+    "@fontsource/outfit": "^5.3.1",
+    "@fontsource/playfair-display": "^5.3.1",
+    "@fontsource/rye": "^5.3.1",
+    "@fontsource/special-elite": "^5.3.1",
     "@sentry/capacitor": "^4.1.0",
     "@sentry/react": "10.52.0",
     "@supabase/supabase-js": "^2.48.0",
