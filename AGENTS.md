@@ -7,8 +7,9 @@ Este arquivo documenta regras críticas para evitar quebras no build e na abertu
 - Sempre use essa tag como ponto de restauração seguro caso futuras alterações nativas quebrem o iOS.
 
 ## Regras Obrigatórias para iOS / Codemagic
-1. **Não alterar `xcode: latest` para `xcode: "27.0"` no `codemagic.yaml`** enquanto o projeto usar `@capacitor/ios` 8.x sem adoção de `UIScene` (`SceneDelegate.swift` + `UIApplicationSceneManifest` no `Info.plist`).
-   - O SDK do iOS 27 (`xcode: "27.0"`) encerra o app imediatamente na abertura (`EXC_BREAKPOINT` / `SIGTRAP` em `___UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke`).
+1. **Manter a adoção de `UIScene` (`ios/App/App/SceneDelegate.swift` + `UIApplicationSceneManifest` no `Info.plist` + registro no `project.pbxproj`)** enquanto `xcode: latest` resolver para Xcode 27+ (SDK `iphoneos27.x`).
+   - O SDK do iOS 27 (`27.0`/`27.2`) encerra o app imediatamente na abertura (`EXC_BREAKPOINT` / `SIGTRAP` em `___UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke`) se o app não declarar `UIScene`.
+   - Em `@capacitor/ios` 8.3.1, manter o forwarding de `openURLContexts` e `continue userActivity` no `SceneDelegate.swift` para `ApplicationDelegateProxy.shared` e a sincronização de `AppDelegate.window`.
 2. **Manter todas as chaves de privacidade no `ios/App/App/Info.plist`** (`NSMicrophoneUsageDescription`, `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`, `NSLocationWhenInUseUsageDescription`, `NSLocationAlwaysAndWhenInUseUsageDescription`).
    - A ausência de qualquer chave usada por webview/plugins causa crash imediato por `TCC` (`__TCC_CRASHING_DUE_TO_PRIVACY_VIOLATION__`).
 3. **Capacitor Sync em CI/Codemagic:** manter `export CAPACITOR_HOME=$(pwd)/.capacitor` antes de `npx cap sync ios` para evitar erro `EPERM` em `~/Library/Preferences/capacitor/sysconfig.json`.

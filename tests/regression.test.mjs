@@ -215,3 +215,18 @@ test('iOS Info.plist mantém todas as 6 chaves de privacidade obrigatórias (AGE
     assert.match(plist, new RegExp(key));
   }
 });
+
+test('BUG-024: iOS adota ciclo de vida UIScene (SceneDelegate + UIApplicationSceneManifest + pbxproj) para Xcode 27+', () => {
+  const sceneDelegate = read('ios/App/App/SceneDelegate.swift');
+  assert.match(sceneDelegate, /class SceneDelegate: UIResponder, UIWindowSceneDelegate/);
+  assert.match(sceneDelegate, /ApplicationDelegateProxy\.shared/);
+
+  const plist = read('ios/App/App/Info.plist');
+  assert.match(plist, /<key>UIApplicationSceneManifest<\/key>/);
+  assert.match(plist, /\$\(PRODUCT_MODULE_NAME\)\.SceneDelegate/);
+  assert.match(plist, /<key>UISceneStoryboardFile<\/key>/);
+
+  const pbxproj = read('ios/App/App.xcodeproj/project.pbxproj');
+  assert.match(pbxproj, /SceneDelegate\.swift in Sources/);
+  assert.match(pbxproj, /path = SceneDelegate\.swift;/);
+});
