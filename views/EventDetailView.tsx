@@ -3,17 +3,27 @@ import { EventItem, User } from '../types';
 import { View } from '../types';
 import { supabase } from '../lib/supabase';
 import GuestCTA from '../components/GuestCTA';
-
 import { shareVaquejada } from '@/modules/share/share-vaquejada';
+import { FavoriteButton, useFavorites } from '../features/favorites';
+import { EventChangeContext, EventChangedHighlight } from '../features/notifications';
 
 interface EventDetailViewProps {
   event: EventItem | null;
   user: User | null;
   onBack: () => void;
   isSharedGuest?: boolean;
+  notificationContext?: EventChangeContext | null;
+  onClearNotificationContext?: () => void;
 }
 
-const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack, isSharedGuest = false }) => {
+const EventDetailView: React.FC<EventDetailViewProps> = ({
+  event,
+  user,
+  onBack,
+  isSharedGuest = false,
+  notificationContext = null,
+  onClearNotificationContext,
+}) => {
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [presenceCount, setPresenceCount] = useState(0);
@@ -22,6 +32,12 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack, 
   const [organizer, setOrganizer] = useState<any>(null);
   const [hasResultId, setHasResultId] = useState<string | null>(null);
   const [confirmedUsers, setConfirmedUsers] = useState<any[]>([]);
+  const savedFavorites = useFavorites({
+    userId: user?.id,
+    onFirstFavoritePushPrompt: () => {
+      window.dispatchEvent(new CustomEvent('arena_favorites_prompt_push'));
+    },
+  });
 
   // Status map
   const statusConfig = {
@@ -182,7 +198,7 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack, 
   };
 
   return (
-    <div className="flex-1 bg-[#0F0A05] overflow-y-auto pb-40 animate-in fade-in duration-300 overflow-x-hidden">
+    <div className="flex-1 bg-[#0F0A05] overflow-y-auto pb-40 pt-[env(safe-area-inset-top,0px)] animate-in fade-in duration-300 overflow-x-hidden">
       
       {/* Header Imagem / Carrossel */}
       <div className="relative w-full aspect-[4/5] sm:aspect-video bg-neutral-900">
@@ -237,6 +253,12 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack, 
             <span className="material-icons text-[8px] text-white leading-none">{status.icon}</span>
             <span className="text-[10px] font-black uppercase tracking-widest text-white leading-none">{status.label}</span>
           </div>
+          <FavoriteButton
+            size="sm"
+            isFavorite={savedFavorites.isFavorited(event.id)}
+            disabled={savedFavorites.isToggling(event.id)}
+            onToggle={(e) => void savedFavorites.toggleFavorite(event.id, e)}
+          />
           <button
             type="button"
             onClick={() => shareVaquejada(event)}
@@ -250,6 +272,12 @@ const EventDetailView: React.FC<EventDetailViewProps> = ({ event, user, onBack, 
 
       {/* Conteúdo Principal */}
       <div className="px-6 -mt-32 relative z-10">
+        <EventChangedHighlight
+          context={notificationContext}
+          eventId={event.id}
+          onDismiss={() => onClearNotificationContext?.()}
+          onOpenMaps={openNavigation}
+        />
         
         {/* Card de Título e Organização */}
         <div className="bg-[#1A1108]/95 backdrop-blur-2xl border border-white/10 rounded-[40px] p-8 shadow-2xl mb-6">

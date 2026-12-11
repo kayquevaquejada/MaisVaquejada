@@ -5,8 +5,21 @@ import AdminAdsManager from '../components/AdminAdsManager';
 import AdminMasterView from '../components/AdminMasterView';
 import { DateRangePicker } from '../components/DateRangePicker';
 import { compressImage } from '../lib/imageUtils';
-import { getEventYear, isEventPast } from '../lib/eventUtils';
+import { getEventYear, isEventPast, ControllableModuleKey } from '../lib/eventUtils';
 import AuctionAdminPanel from '../AuctionModule/views/AdminPanel';
+import {
+    ConfirmChangeNotifyModal,
+    ConfirmSendModal,
+    detectRelevantEventDiff,
+    dispatchNewVaquejadaNotification,
+    fetchEventNotificationLogs,
+    NotificationLogSummary,
+    NotifyToggle,
+    previewEventChangeRecipients,
+    previewNewVaquejadaRecipients,
+    queueEventChangeNotification,
+    resendVaquejadaNotification,
+} from '../features/notifications';
 
 
 function extractYouTubeId(url: string): string | null {
@@ -23,7 +36,7 @@ interface AdminViewProps {
     user: any;
 }
 
-type AdminTab = 'MAIN' | 'USERS' | 'MERCADO' | 'SOCIAL' | 'EVENTOS' | 'NOTICIAS' | 'RESULTADOS' | 'ADS' | 'MASTER' | 'LEILAO';
+type AdminTab = 'MAIN' | 'USERS' | 'MERCADO' | 'SOCIAL' | 'EVENTOS' | 'NOTICIAS' | 'RESULTADOS' | 'ADS' | 'MASTER' | 'LEILAO' | 'MODULES';
 
 
 const AdminView: React.FC<AdminViewProps> = ({ user }) => {
@@ -160,11 +173,107 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
     const [loginBgUrl, setLoginBgUrl] = useState('');
     const [loginBgUploading, setLoginBgUploading] = useState(false);
+    const [moduleVisibility, setModuleVisibility] = useState<Record<ControllableModuleKey, boolean>>({
+        market_module_hidden: false,
+        auction_module_hidden: false,
+        news_module_hidden: false,
+    });
+    const [savingModuleKey, setSavingModuleKey] = useState<ControllableModuleKey | null>(null);
+    const [originalEventSnapshot, setOriginalEventSnapshot] = useState<any | null>(null);
+    const [sendConfirmState, setSendConfirmState] = useState<{
+        open: boolean;
+        loadingCount: boolean;
+        submitting: boolean;
+        recipientCount: number;
+        quietHours: boolean;
+    }>({ open: false, loadingCount: false, submitting: false, recipientCount: 0, quietHours: false });
+    const [changeConfirmState, setChangeConfirmState] = useState<{
+        open: boolean;
+        loadingCount: boolean;
+        submitting: boolean;
+        recipientCount: number;
+    }>({ open: false, loadingCount: false, submitting: false, recipientCount: 0 });
+    const [eventLogsModal, setEventLogsModal] = useState<{
+        event: any;
+        logs: NotificationLogSummary[];
+        loading: boolean;
+        resending: boolean;
+    } | null>(null);
+    const [failedNotifyRetry, setFailedNotifyRetry] = useState<{
+        vaquejadaId: string;
+        customMessage?: string;
+        errorMsg: string;
+    } | null>(null);
+
+    const fetchModuleVisibility = async () => {
+        try {
+            const { data } = await supabase
+                .from('app_settings')
+                .select('key, value')
+                .in('key', ['market_module_hidden', 'auction_module_hidden', 'news_module_hidden']);
+            if (data) {
+                const next: Record<ControllableModuleKey, boolean> = {
+                    market_module_hidden: false,
+                    auction_module_hidden: false,
+                    news_module_hidden: false,
+                };
+                data.forEach((row: any) => {
+                    if (row.key in next) {
+                        next[row.key as ControllableModuleKey] = Boolean(row.value?.enabled);
+                    }
+                });
+                setModuleVisibility(next);
+            }
+        } catch (err) {
+            console.error('[AdminView] Erro ao carregar visibilidade dos módulos:', err);
+        }
+    };
+
+    const toggleModuleVisibility = async (key: ControllableModuleKey) => {
+        if (!isMaster || savingModuleKey) return;
+        const nextHidden = !moduleVisibility[key];
+        setSavingModuleKey(key);
+        setModuleVisibility((prev) => ({ ...prev, [key]: nextHidden }));
+
+        try {
+            const { data: existing } = await supabase
+                .from('app_settings')
+                .select('key')
+                .eq('key', key)
+                .maybeSingle();
+
+            let err;
+            if (existing) {
+                ({ error: err } = await supabase
+                    .from('app_settings')
+                    .update({ value: { enabled: nextHidden } })
+                    .eq('key', key));
+            } else {
+                ({ error: err } = await supabase
+                    .from('app_settings')
+                    .insert({ key, value: { enabled: nextHidden } }));
+            }
+            if (err) throw err;
+
+            window.dispatchEvent(
+                new CustomEvent('arena_settings_updated', {
+                    detail: { key, value: { enabled: nextHidden } },
+                })
+            );
+        } catch (err: any) {
+            console.error('[AdminView] Erro ao salvar chave de módulo:', key, err);
+            setModuleVisibility((prev) => ({ ...prev, [key]: !nextHidden }));
+            alert('Erro ao atualizar visibilidade do módulo: ' + (err?.message || 'tente novamente.'));
+        } finally {
+            setSavingModuleKey(null);
+        }
+    };
 
     useEffect(() => {
         if (isMaster) {
             supabase.from('app_settings').select('value').eq('key', 'login_bg_url').single()
                 .then(({ data }) => { if (data?.value?.url) setLoginBgUrl(data.value.url); });
+            fetchModuleVisibility();
         }
     }, [isMaster]);
 
@@ -431,27 +540,197 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         }
     };
 
-    const handleSaveEvent = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const buildEventPayload = () => {
+        const cleanGallery = (eventForm.galeria_urls || []).filter((url: string) => url && url.trim() !== '');
+        const {
+            notification_sent_at: _nsa,
+            notification_last_resent_at: _nlra,
+            notification_stats: _ns,
+            favorites_count: _fc,
+            ...restForm
+        } = eventForm;
+        return {
+            ...restForm,
+            galeria_urls: cleanGallery,
+            created_by: user.id,
+        };
+    };
+
+    const executePublishNewEvent = async (withNotify: boolean) => {
+        setSendConfirmState((prev) => ({ ...prev, submitting: true }));
         setLoading(true);
         try {
-            // Clean empty strings from gallery before saving
-            const cleanGallery = (eventForm.galeria_urls || []).filter((url: string) => url && url.trim() !== '');
-            const payload = { ...eventForm, galeria_urls: cleanGallery, created_by: user.id };
-            let error;
-            if (eventForm.id) {
-                 ({ error } = await supabase.from('events').update(payload).eq('id', eventForm.id));
-            } else {
-                 ({ error } = await supabase.from('events').insert([payload]));
-            }
-            if (error) throw error;
-            alert(eventForm.id ? 'Evento atualizado!' : 'Vaquejada criada com sucesso!');
+            const payload = {
+                ...buildEventPayload(),
+                notify_users: withNotify,
+                notification_message: withNotify ? (eventForm.notification_message || '').trim() : null,
+            };
+            const { data: created, error } = await supabase
+                .from('events')
+                .insert([payload])
+                .select('*')
+                .single();
+
+            if (error || !created) throw error || new Error('Erro ao publicar vaquejada.');
+
+            setSendConfirmState((prev) => ({ ...prev, open: false, submitting: false }));
             setSubviewEvents('HOME');
             setEventForm({});
+            setOriginalEventSnapshot(null);
             localStorage.removeItem('arena_admin_event_form');
             fetchEvents();
-        } catch (err: any) { alert(err.message); }
-        finally { setLoading(false); }
+
+            if (!withNotify) {
+                alert('Vaquejada publicada com sucesso!');
+                return;
+            }
+
+            try {
+                const result = await dispatchNewVaquejadaNotification({
+                    vaquejadaId: created.id,
+                    customMessage: payload.notification_message || '',
+                });
+                fetchEvents();
+                if (result.scheduled) {
+                    alert('Vaquejada publicada. Notificação agendada para as 08h (janela de silêncio 22h–07h).');
+                } else {
+                    alert(`Vaquejada publicada. Notificação enviada para ${result.delivered} usuário(s).`);
+                }
+            } catch (notifyErr: any) {
+                setFailedNotifyRetry({
+                    vaquejadaId: created.id,
+                    customMessage: payload.notification_message || '',
+                    errorMsg: notifyErr?.message || 'Erro ao enviar notificações.',
+                });
+            }
+        } catch (err: any) {
+            alert(err?.message || 'Erro ao salvar vaquejada.');
+            setSendConfirmState((prev) => ({ ...prev, submitting: false }));
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const executeSaveEditedEvent = async (notifyFollowers: boolean) => {
+        setChangeConfirmState((prev) => ({ ...prev, submitting: true }));
+        setLoading(true);
+        try {
+            const payload = buildEventPayload();
+            const { error } = await supabase.from('events').update(payload).eq('id', eventForm.id);
+            if (error) throw error;
+
+            if (originalEventSnapshot && detectRelevantEventDiff(originalEventSnapshot, payload)) {
+                try {
+                    await queueEventChangeNotification({
+                        vaquejadaId: eventForm.id,
+                        before: originalEventSnapshot,
+                        after: payload,
+                        notifyUsers: notifyFollowers,
+                    });
+                } catch (chgErr: any) {
+                    console.error('[AdminView] Falha ao notificar alteração:', chgErr);
+                    alert('Evento atualizado, mas houve falha ao agendar o aviso de alteração.');
+                }
+            }
+
+            setChangeConfirmState((prev) => ({ ...prev, open: false, submitting: false }));
+            alert(
+                notifyFollowers
+                    ? 'Evento atualizado! Os usuários que favoritaram serão avisados em instantes.'
+                    : 'Evento atualizado sem disparar notificações.'
+            );
+            setSubviewEvents('HOME');
+            setEventForm({});
+            setOriginalEventSnapshot(null);
+            localStorage.removeItem('arena_admin_event_form');
+            fetchEvents();
+        } catch (err: any) {
+            alert(err?.message || 'Erro ao atualizar evento.');
+            setChangeConfirmState((prev) => ({ ...prev, submitting: false }));
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleRetryFailedNotification = async () => {
+        if (!failedNotifyRetry) return;
+        setLoading(true);
+        try {
+            const res = await dispatchNewVaquejadaNotification({
+                vaquejadaId: failedNotifyRetry.vaquejadaId,
+                customMessage: failedNotifyRetry.customMessage,
+            });
+            setFailedNotifyRetry(null);
+            fetchEvents();
+            alert(`Notificação enviada para ${res.delivered} usuário(s).`);
+        } catch (err: any) {
+            setFailedNotifyRetry((prev) =>
+                prev ? { ...prev, errorMsg: err?.message || 'Falha ao tentar novamente.' } : null
+            );
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const openEventNotificationLogs = async (ev: any) => {
+        setEventLogsModal({ event: ev, logs: [], loading: true, resending: false });
+        const logs = await fetchEventNotificationLogs(ev.id);
+        setEventLogsModal({ event: ev, logs, loading: false, resending: false });
+    };
+
+    const handleResendEventNotification = async (ev: any) => {
+        if (!confirm(`Confirmar reenvio de notificação para "${ev.title}"? (Limite: 1 reenvio a cada 24h)`)) return;
+        setEventLogsModal((prev) => (prev ? { ...prev, resending: true } : prev));
+        try {
+            const res = await resendVaquejadaNotification({
+                vaquejadaId: ev.id,
+                customMessage: ev.notification_message || '',
+            });
+            const logs = await fetchEventNotificationLogs(ev.id);
+            fetchEvents();
+            setEventLogsModal((prev) => (prev ? { ...prev, logs, resending: false } : prev));
+            alert(`Reenvio concluído para ${res.delivered} dispositivo(s).`);
+        } catch (err: any) {
+            setEventLogsModal((prev) => (prev ? { ...prev, resending: false } : prev));
+            alert(err?.message || 'Não foi possível reenviar a notificação.');
+        }
+    };
+
+    const handleSaveEvent = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (eventForm.id) {
+            const payload = buildEventPayload();
+            if (originalEventSnapshot && detectRelevantEventDiff(originalEventSnapshot, payload)) {
+                setChangeConfirmState({ open: true, loadingCount: true, submitting: false, recipientCount: 0 });
+                const count = await previewEventChangeRecipients(eventForm.id);
+                setChangeConfirmState({ open: true, loadingCount: false, submitting: false, recipientCount: count });
+                return;
+            }
+            await executeSaveEditedEvent(false);
+            return;
+        }
+
+        if (eventForm.notify_users) {
+            setSendConfirmState({ open: true, loadingCount: true, submitting: false, recipientCount: 0, quietHours: false });
+            try {
+                const preview = await previewNewVaquejadaRecipients({
+                    location: eventForm.location,
+                    category: eventForm.category,
+                });
+                setSendConfirmState({
+                    open: true,
+                    loadingCount: false,
+                    submitting: false,
+                    recipientCount: preview.recipientCount,
+                    quietHours: preview.quietHours,
+                });
+            } catch {
+                setSendConfirmState({ open: true, loadingCount: false, submitting: false, recipientCount: 0, quietHours: false });
+            }
+            return;
+        }
+
+        await executePublishNewEvent(false);
     };
 
     const toggleHideEvent = async (e_id: string, current: boolean) => {
@@ -787,7 +1066,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
     // --- REUSABLE COMPONENTS ---
 
     const SubHeader = ({ title, onBackTab = 'MAIN' }: { title: string, onBackTab?: AdminTab }) => (
-        <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
+        <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
             <button onClick={() => setActiveTab(onBackTab)} className="material-icons text-white active:scale-90 transition-transform">arrow_back</button>
             <h2 className="text-xl font-black uppercase italic tracking-tight text-white">{title}</h2>
         </header>
@@ -1109,7 +1388,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewMercado === 'LIST') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
                         <button onClick={() => setSubviewMercado('HOME')} className="material-icons text-white active:scale-90 transition-transform">arrow_back</button>
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Moderação do Mercado</h2>
                     </header>
@@ -1241,7 +1520,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                         <button onClick={() => setSubviewMercado('HOME')} className="material-icons text-white active:scale-90 transition-transform">arrow_back</button>
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Lojas Parceiras</h2>
                     </header>
@@ -1409,7 +1688,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewSocial === 'LIST') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                         <button onClick={() => setSubviewSocial('HOME')} className="material-icons text-white active:scale-90 transition-transform">arrow_back</button>
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Moderação de Posts</h2>
                     </header>
@@ -1537,7 +1816,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
                         <button onClick={() => {
                             if (eventForm.id) setSubviewEvents('LIST');
                             else setSubviewEvents('HOME');
@@ -1756,12 +2035,49 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                                 <label htmlFor="hl_event" className="text-xs font-black text-white block cursor-pointer select-none uppercase tracking-tight">Destacar no topo do App</label>
                             </div>
 
+                            {!eventForm.id && (
+                                <NotifyToggle
+                                    notifyUsers={Boolean(eventForm.notify_users)}
+                                    customMessage={eventForm.notification_message || ''}
+                                    onToggleNotify={(checked) => setEventForm({ ...eventForm, notify_users: checked })}
+                                    onChangeCustomMessage={(val) => setEventForm({ ...eventForm, notification_message: val })}
+                                />
+                            )}
+
                             <button type="submit" disabled={loading} className="w-full h-16 bg-[#1A1108] text-white rounded-[24px] font-black uppercase tracking-[0.2em] text-[11px] shadow-2xl active:scale-95 transition-all mt-4">
                                 {loading ? 'Publicando...' : eventForm.id ? 'Salvar Alterações' : 'Publicar Vaquejada'}
                             </button>
-                            <button type="button" onClick={()=>setSubviewEvents('HOME')} className="w-full bg-transparent text-white/40 p-3 rounded-xl font-black uppercase text-[10px] tracking-widest">Descartar Alterações</button>
+                            <button type="button" onClick={()=>{ setOriginalEventSnapshot(null); setSubviewEvents('HOME'); }} className="w-full bg-transparent text-white/40 p-3 rounded-xl font-black uppercase text-[10px] tracking-widest">Descartar Alterações</button>
                         </form>
                     </div>
+                    <ConfirmSendModal
+                        isOpen={sendConfirmState.open}
+                        loadingCount={sendConfirmState.loadingCount}
+                        submitting={sendConfirmState.submitting}
+                        recipientCount={sendConfirmState.recipientCount}
+                        quietHours={sendConfirmState.quietHours}
+                        eventTitle={eventForm.title || 'Nova Vaquejada'}
+                        eventLocation={eventForm.location || eventForm.park || ''}
+                        eventDateLabel={
+                            eventForm.date_day && eventForm.date_month
+                                ? `${eventForm.date_day} de ${eventForm.date_month}`
+                                : eventForm.start_date || 'Em breve'
+                        }
+                        customMessage={eventForm.notification_message || ''}
+                        imageUrl={eventForm.image_url || null}
+                        onPublishAndNotify={() => void executePublishNewEvent(true)}
+                        onPublishWithoutNotify={() => void executePublishNewEvent(false)}
+                        onCancel={() => setSendConfirmState((prev) => ({ ...prev, open: false }))}
+                    />
+                    <ConfirmChangeNotifyModal
+                        isOpen={changeConfirmState.open}
+                        loadingCount={changeConfirmState.loadingCount}
+                        submitting={changeConfirmState.submitting}
+                        recipientCount={changeConfirmState.recipientCount}
+                        onSaveAndNotify={() => void executeSaveEditedEvent(true)}
+                        onSaveWithoutNotify={() => void executeSaveEditedEvent(false)}
+                        onCancel={() => setChangeConfirmState((prev) => ({ ...prev, open: false }))}
+                    />
                 </div>
             );
         }
@@ -1769,7 +2085,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewEvents === 'LIST') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                         <button onClick={() => setSubviewEvents('HOME')} className="material-icons text-white active:scale-90">arrow_back</button>
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Lista de Vaquejadas</h2>
                     </header>
@@ -1787,10 +2103,23 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                                         <span className="text-[9px] px-2 py-0.5 rounded-full bg-white/10 text-white/70 font-black">{evYear}</span>
                                         {isHiddenEv && <span className="text-[9px] bg-neutral-200 text-neutral-900 px-2 py-0.5 rounded-full font-black">OCULTO</span>}
                                         {isPastEv && <span className="text-[9px] bg-neutral-300/20 text-neutral-200 px-2 py-0.5 rounded-full font-black">JÁ PASSOU</span>}
+                                        {ev.notification_sent_at && (
+                                            <span className="text-[9px] bg-[#ECA413]/20 border border-[#ECA413]/40 text-[#ECA413] px-2 py-0.5 rounded-full font-black inline-flex items-center gap-1">
+                                                <span className="material-icons text-[10px]">notifications_active</span>
+                                                NOTIFICADA
+                                            </span>
+                                        )}
                                     </div>
                                     <p className={`text-[10px] font-bold uppercase tracking-widest mt-1 italic ${isMutedEv ? 'text-neutral-300/70' : 'text-[#D4AF37]'}`}>{ev.date_day} {ev.date_month} - {ev.park}</p>
                                 </div>
                                 <div className="flex gap-2 shrink-0">
+                                    <button
+                                        onClick={() => void openEventNotificationLogs(ev)}
+                                        title="Histórico e reenvio de notificação"
+                                        className="w-10 h-10 rounded-2xl bg-white/5 text-[#ECA413] flex items-center justify-center active:scale-90 transition-transform"
+                                    >
+                                        <span className="material-icons text-lg">campaign</span>
+                                    </button>
                                     <button
                                         onClick={() => toggleHideEvent(ev.id, isHiddenEv)}
                                         title={isHiddenEv ? 'Reexibir evento' : 'Ocultar evento'}
@@ -1798,7 +2127,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                                     >
                                         <span className="material-icons text-lg">{isHiddenEv ? 'visibility' : 'visibility_off'}</span>
                                     </button>
-                                    <button onClick={() => { setEventForm(ev); setSubviewEvents('CREATE'); }} className="w-10 h-10 rounded-2xl bg-white/5 text-white/60 flex items-center justify-center active:scale-90 transition-transform">
+                                    <button onClick={() => { setOriginalEventSnapshot(ev); setEventForm(ev); setSubviewEvents('CREATE'); }} className="w-10 h-10 rounded-2xl bg-white/5 text-white/60 flex items-center justify-center active:scale-90 transition-transform">
                                         <span className="material-icons text-lg">edit</span>
                                     </button>
                                     <button onClick={() => deleteEvent(ev.id)} className="w-10 h-10 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center active:scale-90 transition-transform">
@@ -1809,6 +2138,67 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                             );
                         })}
                     </div>
+
+                    {eventLogsModal && (
+                        <div className="fixed inset-0 z-[1300] bg-black/80 backdrop-blur-md flex items-center justify-center p-5">
+                            <div className="w-full max-w-md rounded-[28px] bg-[#161009] border border-white/10 p-6 space-y-4 shadow-2xl">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-[#ECA413]">
+                                            Métricas de Notificação
+                                        </p>
+                                        <h3 className="text-base font-black text-white uppercase mt-0.5">
+                                            {eventLogsModal.event.title}
+                                        </h3>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setEventLogsModal(null)}
+                                        className="w-9 h-9 rounded-full bg-white/5 text-white/60 flex items-center justify-center"
+                                    >
+                                        <span className="material-icons text-base">close</span>
+                                    </button>
+                                </div>
+
+                                {eventLogsModal.loading ? (
+                                    <p className="text-xs text-white/50 text-center py-6">Carregando histórico...</p>
+                                ) : eventLogsModal.logs.length === 0 ? (
+                                    <p className="text-xs text-white/55 text-center py-4">
+                                        Nenhuma notificação enviada ainda para este evento.
+                                    </p>
+                                ) : (
+                                    <div className="space-y-2.5 max-h-60 overflow-y-auto">
+                                        {eventLogsModal.logs.map((lg) => {
+                                            const dt = new Date(lg.sent_at);
+                                            const dateTxt = dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+                                            const timeTxt = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                                            return (
+                                                <div key={lg.id} className="rounded-2xl bg-white/5 border border-white/10 p-3.5 text-xs">
+                                                    <p className="font-bold text-white">
+                                                        Notificação enviada em {dateTxt} às {timeTxt} —{' '}
+                                                        <span className="text-[#ECA413]">{lg.delivered} enviadas</span>,{' '}
+                                                        <span className="text-emerald-300">{lg.opened} abertas</span>
+                                                    </p>
+                                                    <p className="text-[10px] text-white/45 mt-1 uppercase tracking-wider">
+                                                        Tipo: {lg.type} • Falhas: {lg.failed} • Tokens limpos: {lg.tokens_removed}
+                                                    </p>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+
+                                <button
+                                    type="button"
+                                    disabled={eventLogsModal.resending}
+                                    onClick={() => void handleResendEventNotification(eventLogsModal.event)}
+                                    className="w-full min-h-[46px] rounded-2xl bg-[#ECA413] text-black font-black text-xs uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
+                                >
+                                    {eventLogsModal.resending ? 'Reenviando...' : 'Reenviar notificação (máx. 1/24h)'}
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             );
         }
@@ -1816,12 +2206,35 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
         return (
             <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                     <button onClick={() => setActiveTab('MAIN')} className="material-icons text-white active:scale-90">arrow_back</button>
                     <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Vaquejadas</h2>
                 </header>
                 <div className="flex-1 overflow-y-auto p-6">
-                    <MenuItem icon="add_location" label="Adicionar Vaquejada" onClick={() => { setEventForm({ is_highlight: false, category: 'Profissional' }); setSubviewEvents('CREATE'); }} />
+                    {failedNotifyRetry && (
+                        <div className="mb-4 rounded-2xl bg-red-950/80 border border-red-400/40 p-4 space-y-2.5">
+                            <p className="text-xs font-bold text-red-100">
+                                Vaquejada publicada, mas a notificação falhou: {failedNotifyRetry.errorMsg}
+                            </p>
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => void handleRetryFailedNotification()}
+                                    className="px-4 py-2 rounded-xl bg-[#ECA413] text-black text-[10px] font-black uppercase tracking-widest"
+                                >
+                                    Tentar novamente
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setFailedNotifyRetry(null)}
+                                    className="px-3 py-2 rounded-xl bg-white/10 text-white text-[10px] font-black uppercase"
+                                >
+                                    Dispensar
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                    <MenuItem icon="add_location" label="Adicionar Vaquejada" onClick={() => { setOriginalEventSnapshot(null); setEventForm({ is_highlight: false, notify_users: false, notification_message: '', category: 'Profissional' }); setSubviewEvents('CREATE'); }} />
                     <MenuItem icon="event_note" label="Gerenciar Vaquejadas" onClick={() => setSubviewEvents('LIST')} badge={eventsList.length || undefined} />
                 </div>
             </div>
@@ -1833,7 +2246,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewResults === 'CREATE') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                         <button onClick={() => {
                             if (resultForm.id) setSubviewResults('LIST');
                             else setSubviewResults('HOME');
@@ -2027,7 +2440,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewResults === 'LIST') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                         <button onClick={() => setSubviewResults('HOME')} className="material-icons text-white active:scale-90">arrow_back</button>
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Lista de Resultados</h2>
                     </header>
@@ -2067,7 +2480,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
         return (
             <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+                <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                     <button onClick={() => setActiveTab('MAIN')} className="material-icons text-white active:scale-90">arrow_back</button>
                     <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Resultados Oficiais</h2>
                 </header>
@@ -2088,7 +2501,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewNews === 'CREATE') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
                         <button onClick={() => {
                             if (newsForm.id) setSubviewNews('LIST');
                             else setSubviewNews('HOME');
@@ -2182,7 +2595,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         if (subviewNews === 'LIST') {
             return (
                 <div className="absolute inset-0 bg-[#0F0A05] flex flex-col z-[120]">
-                    <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
+                    <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full">
                         <button onClick={() => setSubviewNews('HOME')} className="material-icons text-white active:scale-90 transition-transform">arrow_back</button>
                         <h2 className="text-xl font-black uppercase italic tracking-tight text-white">Lista de Notícias</h2>
                     </header>
@@ -2437,6 +2850,137 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
     };
 
 
+    const renderModulesVisibilityView = () => {
+        const moduleRows: Array<{
+            key: ControllableModuleKey;
+            title: string;
+            description: string;
+            icon: string;
+            previewView: View;
+        }> = [
+            {
+                key: 'market_module_hidden',
+                title: 'Mercado',
+                description: 'Oculta a aba Mercado na barra para usuários comuns, mantendo acesso nos bastidores.',
+                icon: 'storefront',
+                previewView: View.MERCADO,
+            },
+            {
+                key: 'auction_module_hidden',
+                title: 'Leilão',
+                description: 'Oculta o botão de Leilão para usuários comuns enquanto você ajusta o módulo.',
+                icon: 'gavel',
+                previewView: View.LEILAO,
+            },
+            {
+                key: 'news_module_hidden',
+                title: 'Notícias',
+                description: 'Oculta a aba Notícias na navegação pública até concluir os ajustes.',
+                icon: 'campaign',
+                previewView: View.NEWS,
+            },
+        ];
+
+        return (
+            <div className="flex-1 bg-[#0F0A05] min-h-screen pb-32 overflow-y-auto">
+                <SubHeader title="Módulos & Bastidores" onBackTab="MAIN" />
+
+                <div className="p-6 space-y-4">
+                    <div className="rounded-[24px] bg-[#D4AF37]/10 border border-[#D4AF37]/25 p-4 flex items-start gap-3">
+                        <span className="material-icons text-[#D4AF37] text-xl mt-0.5">visibility_off</span>
+                        <div>
+                            <p className="text-xs font-black uppercase tracking-wide text-[#D4AF37]">
+                                Controle Exclusivo Admin Master
+                            </p>
+                            <p className="text-[11px] text-white/70 leading-relaxed mt-1">
+                                Ative a chave para ocultar qualquer módulo dos usuários comuns. Você continua enxergando e abrindo normalmente nos bastidores para fazer ajustes.
+                            </p>
+                        </div>
+                    </div>
+
+                    {moduleRows.map((item) => {
+                        const isHidden = moduleVisibility[item.key];
+                        const isSaving = savingModuleKey === item.key;
+
+                        return (
+                            <div
+                                key={item.key}
+                                className={`rounded-[28px] border p-5 transition-all ${
+                                    isHidden
+                                        ? 'bg-neutral-900/80 border-[#ECA413]/40'
+                                        : 'bg-[#1A1108] border-white/10'
+                                }`}
+                            >
+                                <div className="flex items-center justify-between gap-4">
+                                    <div className="flex items-center gap-3.5 min-w-0">
+                                        <div className="w-12 h-12 rounded-2xl bg-[#0F0A05] border border-white/10 flex items-center justify-center shrink-0">
+                                            <span className="material-icons text-[#D4AF37]">{item.icon}</span>
+                                        </div>
+                                        <div className="min-w-0">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <h3 className="text-sm font-black uppercase tracking-tight text-white">
+                                                    {item.title}
+                                                </h3>
+                                                <span
+                                                    className={`text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full ${
+                                                        isHidden
+                                                            ? 'bg-[#ECA413]/20 text-[#ECA413] border border-[#ECA413]/30'
+                                                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
+                                                    }`}
+                                                >
+                                                    {isHidden ? 'Oculto (Só Master)' : 'Visível no App'}
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-white/55 leading-snug mt-1">
+                                                {item.description}
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={isHidden}
+                                        aria-label={`Ocultar módulo ${item.title} para usuários`}
+                                        disabled={isSaving}
+                                        onClick={() => toggleModuleVisibility(item.key)}
+                                        className={`w-14 h-8 rounded-full p-1 transition-colors shrink-0 flex items-center ${
+                                            isHidden ? 'bg-[#ECA413]' : 'bg-white/15'
+                                        } ${isSaving ? 'opacity-50' : ''}`}
+                                    >
+                                        <span
+                                            className={`w-6 h-6 rounded-full bg-white shadow transition-transform ${
+                                                isHidden ? 'translate-x-6' : 'translate-x-0'
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+
+                                <div className="mt-4 pt-3 border-t border-white/5 flex items-center justify-between">
+                                    <span className="text-[10px] font-bold uppercase tracking-widest text-white/35">
+                                        {isHidden ? 'Chave ligada = oculto para usuários' : 'Chave desligada = visível a todos'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            window.dispatchEvent(
+                                                new CustomEvent('arena_navigate', { detail: { view: item.previewView } })
+                                            )
+                                        }
+                                        className="text-[10px] font-black uppercase tracking-widest text-[#ECA413] flex items-center gap-1 active:scale-95 transition-transform"
+                                    >
+                                        Abrir nos bastidores
+                                        <span className="material-icons text-sm">arrow_forward</span>
+                                    </button>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        );
+    };
+
     // --- MAIN RENDER ---
     
     if (activeTab === 'USERS') return renderUsersView();
@@ -2445,6 +2989,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
     if (activeTab === 'EVENTOS') return renderEventosView();
     if (activeTab === 'NOTICIAS') return renderNoticiasView();
     if (activeTab === 'RESULTADOS') return renderResultadosView();
+    if (activeTab === 'MODULES' && isMaster) return renderModulesVisibilityView();
     if (activeTab === 'MASTER') return <AdminMasterView user={user} onBack={() => setActiveTab('MAIN')} />;
     if (activeTab === 'ADS') return <AdminAdsManager user={user} onBack={() => setActiveTab('MAIN')} />;
     if (activeTab === 'LEILAO') return (
@@ -2458,7 +3003,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
     return (
         <div className="absolute inset-0 bg-[#0F0A05] text-white font-sans font-display animate-in slide-in-from-right duration-300 z-[150] flex flex-col">
-            <header className="px-6 py-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
+            <header className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-6 border-b border-white/5 flex items-center gap-4 bg-[#0F0A05] sticky top-0 z-10 w-full shadow-sm">
                 <button onClick={() => window.dispatchEvent(new CustomEvent('arena_navigate', { detail: { view: View.SETTINGS } }))} className="material-icons text-white active:scale-90">arrow_back</button>
                 <div className="flex-1 text-center pr-8">
                     <h2 className="text-xl font-black uppercase italic tracking-tight text-[#D4AF37]">ADM Geral</h2>
@@ -2520,6 +3065,14 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                             label="Midia Interna (Feed)" 
                             onClick={() => window.dispatchEvent(new CustomEvent('arena_navigate', { detail: { view: View.INTERNAL_ADS } }))} 
                         />
+                        {isMaster && (
+                            <MenuItem 
+                                icon="tune" 
+                                label="Visibilidade de Módulos" 
+                                badge="Bastidores"
+                                onClick={() => { fetchModuleVisibility(); setActiveTab('MODULES'); }} 
+                            />
+                        )}
 
                         {/* Trocar Fundo de Login */}
                         <div className="mx-4 mb-4">

@@ -9,6 +9,7 @@ import { PushPermissionManager } from '../lib/push/PushPermissionManager';
 import { PushPreferences } from '../lib/push/types';
 import { Capacitor } from '@capacitor/core';
 import { compressImage } from '../lib/imageUtils';
+import { NotificationSettingsScreen } from '../features/notifications';
 
 interface SettingsViewProps {
     user: User | null;
@@ -307,58 +308,8 @@ const SettingsView: React.FC<SettingsViewProps> = ({ user, onBack, onLogout, onP
     const renderNotifications = () => (
         <div className="absolute inset-0 bg-[#FBFBFB] flex flex-col z-[120] animate-in slide-in-from-right duration-300">
             <SubHeader title="Notificações Push" onBackTab="MAIN" />
-            <div className="flex-1 overflow-y-auto pt-4 pb-24">
-                <div className="px-6 py-6 bg-neutral-50 text-[10px] font-black text-black/30 uppercase tracking-[0.3em] border-b border-black/5">Notícias e Atualizações</div>
-                <div className="w-full flex items-center justify-between p-5 bg-white border-b border-black/5">
-                    <div className="flex-1 flex flex-col">
-                        <span className="text-[15px] font-bold text-[#1A1108]">TV e Lives</span>
-                        <span className="text-xs text-black/40 font-medium">Avisos quando uma transmissão começar</span>
-                    </div>
-                    <button onClick={() => togglePushPref('lives')} className={`w-11 h-6 rounded-full transition-all relative ${pushPrefs.lives ? 'bg-[#D4AF37]' : 'bg-black/10'}`}>
-                        <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${pushPrefs.lives ? 'left-6' : 'left-1'}`} />
-                    </button>
-                </div>
-                <div className="w-full flex items-center justify-between p-5 bg-white border-b border-black/5">
-                    <div className="flex-1 flex flex-col">
-                        <span className="text-[15px] font-bold text-[#1A1108]">Notícias</span>
-                        <span className="text-xs text-black/40 font-medium">Fatos e matérias urgentes</span>
-                    </div>
-                    <button onClick={() => togglePushPref('news')} className={`w-11 h-6 rounded-full transition-all relative ${pushPrefs.news ? 'bg-[#D4AF37]' : 'bg-black/10'}`}>
-                        <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${pushPrefs.news ? 'left-6' : 'left-1'}`} />
-                    </button>
-                </div>
-
-                <div className="px-6 py-6 bg-neutral-50 text-[10px] font-black text-black/30 uppercase tracking-[0.3em] border-b border-black/5 mt-4">Interações</div>
-                <div className="w-full flex items-center justify-between p-5 bg-white border-b border-black/5">
-                    <div className="flex-1 flex flex-col">
-                        <span className="text-[15px] font-bold text-[#1A1108]">Social</span>
-                        <span className="text-xs text-black/40 font-medium">Curtidas, comentários e seguidores</span>
-                    </div>
-                    <button onClick={() => togglePushPref('social')} className={`w-11 h-6 rounded-full transition-all relative ${pushPrefs.social ? 'bg-[#D4AF37]' : 'bg-black/10'}`}>
-                        <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${pushPrefs.social ? 'left-6' : 'left-1'}`} />
-                    </button>
-                </div>
-                <div className="w-full flex items-center justify-between p-5 bg-white border-b border-black/5">
-                    <div className="flex-1 flex flex-col">
-                        <span className="text-[15px] font-bold text-[#1A1108]">Mensagens</span>
-                        <span className="text-xs text-black/40 font-medium">Mensagens diretas no chat</span>
-                    </div>
-                    <button onClick={() => togglePushPref('messages')} className={`w-11 h-6 rounded-full transition-all relative ${pushPrefs.messages ? 'bg-[#D4AF37]' : 'bg-black/10'}`}>
-                        <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${pushPrefs.messages ? 'left-6' : 'left-1'}`} />
-                    </button>
-                </div>
-
-                <div className="px-6 py-6 bg-neutral-50 text-[10px] font-black text-black/30 uppercase tracking-[0.3em] border-b border-black/5 mt-4">Comercial e Campanhas</div>
-                <div className="w-full flex items-center justify-between p-5 bg-white border-b border-black/5">
-                    <div className="flex-1 flex flex-col">
-                        <span className="text-[15px] font-bold text-[#1A1108]">Campanhas e Ingressos</span>
-                        <span className="text-xs text-black/40 font-medium">Promoções, lembretes de eventos e ofertas do mercado</span>
-                    </div>
-                    <button onClick={() => togglePushPref('campaigns')} className={`w-11 h-6 rounded-full transition-all relative ${pushPrefs.campaigns ? 'bg-[#D4AF37]' : 'bg-black/10'}`}>
-                        <div className={`absolute top-1 w-4 h-4 rounded-full bg-white shadow-sm transition-all ${pushPrefs.campaigns ? 'left-6' : 'left-1'}`} />
-                    </button>
-                </div>
-                
+            <div className="flex-1 overflow-y-auto pt-2 pb-24">
+                <NotificationSettingsScreen userId={user?.id} />
                 <div className="p-6">
                     <p className="text-[10px] font-black uppercase text-black/30 text-center">Alertas de sistema (como redefinição de senha ou banimentos) não podem ser desativados e garantem sua segurança.</p>
                 </div>

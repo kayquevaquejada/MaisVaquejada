@@ -78,6 +78,10 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>O +Vaquejada precisa da sua localização para mostrar eventos e competições próximos a você.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

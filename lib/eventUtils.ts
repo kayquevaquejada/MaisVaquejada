@@ -109,6 +109,30 @@ export function isAdminMasterUser(user: any): boolean {
   return Boolean(user?.isMaster || user?.role === 'ADMIN_MASTER');
 }
 
+export type ControllableModuleKey = 'market_module_hidden' | 'auction_module_hidden' | 'news_module_hidden';
+
+/**
+ * Returns true when a module is hidden in `app_settings` for regular/non-master users.
+ * Admin Master always keeps access behind the scenes to test and adjust features.
+ */
+export function isModuleHiddenForUser(
+  view: string,
+  appSettings: Record<string, any> | undefined,
+  user: any
+): boolean {
+  if (isAdminMasterUser(user)) return false;
+  if (view === 'MERCADO' || view === 'STORE_DETAILS' || view === 'AD_CREATION') {
+    return Boolean(appSettings?.market_module_hidden?.enabled);
+  }
+  if (view === 'LEILAO') {
+    return Boolean(appSettings?.auction_module_hidden?.enabled);
+  }
+  if (view === 'NEWS') {
+    return Boolean(appSettings?.news_module_hidden?.enabled);
+  }
+  return false;
+}
+
 export function getAvailableEventYears(events: any[], isAdminMaster: boolean): number[] {
   const years = new Set<number>();
   for (const ev of events || []) {

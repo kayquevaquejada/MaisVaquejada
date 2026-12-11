@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { View } from '../types';
+import { isModuleHiddenForUser } from '../lib/eventUtils';
 
 interface NavbarProps {
   currentView: View;
@@ -141,12 +142,14 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings, isShare
           {/* Lado Esquerdo (Icons saindo da bolinha) */}
           <div className={`absolute left-6 flex items-center gap-8 transition-all duration-500 ${isExpanded ? 'opacity-100 translate-x-0 scale-100 delay-100' : 'opacity-0 translate-x-12 scale-50 pointer-events-none'
             }`}>
-            <button
-              onClick={() => handleNav(View.MERCADO)}
-              className={`material-icons text-2xl transition-all duration-300 ${currentView === View.MERCADO ? 'text-[#ECA413] scale-110' : 'text-white opacity-30 hover:opacity-100'}`}
-            >
-              storefront
-            </button>
+            {!isModuleHiddenForUser(View.MERCADO, appSettings, user) && (
+              <button
+                onClick={() => handleNav(View.MERCADO)}
+                className={`material-icons text-2xl transition-all duration-300 ${currentView === View.MERCADO ? 'text-[#ECA413] scale-110' : 'text-white opacity-30 hover:opacity-100'}`}
+              >
+                storefront
+              </button>
+            )}
             <button
               onClick={() => handleNav(View.SOCIAL)}
               className={`material-icons text-2xl transition-all duration-300 ${currentView === View.SOCIAL ? 'text-[#ECA413] scale-110' : 'text-white opacity-30 hover:opacity-100'}`}
@@ -156,7 +159,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings, isShare
           </div>
 
           {/* Botão Leilão (Superior - Aparece quando expandido) */}
-          {(!appSettings?.auction_module_hidden?.enabled || (user?.role === 'ADMIN' || user?.role === 'ADMIN_MASTER' || user?.isMaster)) && (
+          {!isModuleHiddenForUser(View.LEILAO, appSettings, user) && (
             <button
               onClick={() => handleNav(View.LEILAO)}
               className={`absolute left-1/2 -translate-x-1/2 flex flex-col items-center justify-center transition-all duration-500 delay-200 ${
@@ -191,12 +194,14 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings, isShare
           {/* Lado Direito (Icons saindo da bolinha) */}
           <div className={`absolute right-6 flex items-center gap-8 transition-all duration-500 ${isExpanded ? 'opacity-100 translate-x-0 scale-100 delay-100' : 'opacity-0 -translate-x-12 scale-50 pointer-events-none'
             }`}>
-            <button
-              onClick={() => handleNav(View.NEWS)}
-              className={`material-icons text-2xl transition-all duration-300 ${currentView === View.NEWS ? 'text-[#ECA413] scale-110' : 'text-white opacity-30 hover:opacity-100'}`}
-            >
-              campaign
-            </button>
+            {!isModuleHiddenForUser(View.NEWS, appSettings, user) && (
+              <button
+                onClick={() => handleNav(View.NEWS)}
+                className={`material-icons text-2xl transition-all duration-300 ${currentView === View.NEWS ? 'text-[#ECA413] scale-110' : 'text-white opacity-30 hover:opacity-100'}`}
+              >
+                campaign
+              </button>
+            )}
             <button
               onClick={() => handleNav(View.PROFILE)}
               className={`w-8 h-8 rounded-full border-2 transition-all overflow-hidden flex items-center justify-center ${currentView === View.PROFILE ? 'border-[#ECA413]' : 'border-white/10 opacity-30 hover:opacity-100'

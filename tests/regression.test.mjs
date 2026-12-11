@@ -230,3 +230,74 @@ test('BUG-024: iOS adota ciclo de vida UIScene (SceneDelegate + UIApplicationSce
   assert.match(pbxproj, /SceneDelegate\.swift in Sources/);
   assert.match(pbxproj, /path = SceneDelegate\.swift;/);
 });
+
+test('BUG-025: safe-area iOS ajustada e chaves de visibilidade de módulos exclusivas do Admin Master', async () => {
+  const appTsx = read('App.tsx');
+  assert.doesNotMatch(appTsx, /style=\{\{\s*paddingBottom:\s*'env\(safe-area-inset-bottom\)'\s*\}\}/);
+  assert.match(appTsx, /isModuleHiddenForUser/);
+
+  const detail = read('views/EventDetailView.tsx');
+  assert.match(detail, /pt-\[env\(safe-area-inset-top,0px\)\]/);
+
+  const eventsView = read('views/EventsView.tsx');
+  assert.match(eventsView, /env\(safe-area-inset-top/);
+
+  const adminView = read('views/AdminView.tsx');
+  assert.match(adminView, /Visibilidade de Módulos/);
+  assert.match(adminView, /market_module_hidden/);
+  assert.match(adminView, /auction_module_hidden/);
+  assert.match(adminView, /news_module_hidden/);
+
+  const navbar = read('components/Navbar.tsx');
+  assert.match(navbar, /isModuleHiddenForUser\(View\.MERCADO/);
+  assert.match(navbar, /isModuleHiddenForUser\(View\.LEILAO/);
+  assert.match(navbar, /isModuleHiddenForUser\(View\.NEWS/);
+
+  const eventUtils = read('lib/eventUtils.ts');
+  assert.match(eventUtils, /export function isModuleHiddenForUser/);
+  assert.match(eventUtils, /if \(isAdminMasterUser\(user\)\) return false/);
+  assert.match(eventUtils, /market_module_hidden/);
+  assert.match(eventUtils, /auction_module_hidden/);
+  assert.match(eventUtils, /news_module_hidden/);
+});
+
+test('BUG-026: módulos isolados features/notifications, features/favorites, backend seguro e Info.plist UIBackgroundModes', () => {
+  assert.equal(fs.existsSync(path.join(root, 'features/notifications/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'features/favorites/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261211_notifications_favorites_reminders.sql')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/functions/notify-new-vaquejada/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/functions/resend-vaquejada-notification/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/functions/notify-vaquejada-change/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/functions/process-scheduled-notifications/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/functions/track-notification-open/index.ts')), true);
+
+  const plist = read('ios/App/App/Info.plist');
+  assert.match(plist, /<key>UIBackgroundModes<\/key>/);
+  assert.match(plist, /<string>remote-notification<\/string>/);
+
+  const adminView = read('views/AdminView.tsx');
+  assert.match(adminView, /<NotifyToggle/);
+  assert.match(adminView, /<ConfirmSendModal/);
+  assert.match(adminView, /<ConfirmChangeNotifyModal/);
+  assert.match(adminView, /Reenviar notificação/);
+
+  const appTsx = read('App.tsx');
+  assert.match(appTsx, /unregisterDeviceOnLogout/);
+  assert.match(appTsx, /useNotificationRouting/);
+  assert.match(appTsx, /<InAppBanner/);
+  assert.match(appTsx, /<PermissionExplainerModal/);
+
+  const eventsView = read('views/EventsView.tsx');
+  assert.match(eventsView, /Meus favoritos/);
+  assert.match(eventsView, /<FavoriteButton/);
+
+  const detailView = read('views/EventDetailView.tsx');
+  assert.match(detailView, /<FavoriteButton/);
+  assert.match(detailView, /<EventChangedHighlight/);
+
+  const settingsView = read('views/SettingsView.tsx');
+  assert.match(settingsView, /<NotificationSettingsScreen/);
+
+  const privacy = read('privacy-policy.html');
+  assert.match(privacy, /Notificações Push e Favoritos/);
+});

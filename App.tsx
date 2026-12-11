@@ -38,7 +38,16 @@ import LoginRequiredModal from './components/LoginRequiredModal';
 import { persistence, PersistenceKey } from './lib/persistence';
 import { getNotifText } from './lib/notifications';
 import ShareEventModal from './components/ShareEventModal';
-import { extractSharedEventId } from './lib/eventUtils';
+import { extractSharedEventId, isModuleHiddenForUser } from './lib/eventUtils';
+import {
+  EventChangeContext,
+  InAppBanner,
+  PermissionExplainerModal,
+  unregisterDeviceOnLogout,
+  useNotificationRouting,
+  usePushPermission,
+  useRegisterDevice,
+} from './features/notifications';
 
 // Usar Lazy para o Módulo de Leilão para evitar loops de inicialização e melhorar performance no Web
 const AuctionModule = React.lazy(() => import('./AuctionModule'));
@@ -199,6 +208,9 @@ interface ViewRendererProps {
   selectedResultId: string | null;
   profileUsername: string | null;
   mediaCreationMode: 'FEED' | 'STORY';
+  appSettings?: Record<string, any>;
+  notificationContext?: EventChangeContext | null;
+  onClearNotificationContext?: () => void;
   isSharedGuestLock: boolean;
   onRequireLogin: () => void;
   fetchProfile: (userId: string, authUser?: any) => Promise<void>;
@@ -215,6 +227,9 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
   selectedResultId,
   profileUsername,
   mediaCreationMode,
+  appSettings,
+  notificationContext,
+  onClearNotificationContext,
   isSharedGuestLock,
   onRequireLogin,
   fetchProfile,
@@ -222,6 +237,10 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
   handleLogout,
   setMediaCreationMode
 }) => {
+  if (isModuleHiddenForUser(currentView, appSettings, user)) {
+    return <EventsView user={user} onLoginPrompt={() => setCurrentView(View.LOGIN)} />;
+  }
+
   switch (currentView) {
     case View.LOGIN:
       return <LoginView onLogin={(u) => fetchProfile(u.id, u)} onSignUp={() => setCurrentView(View.SIGNUP)} onForgotPassword={() => setCurrentView(View.FORGOT_PASSWORD)} onRecoveryAssisted={() => setCurrentView(View.RECOVERY_ASSISTED)} onTerms={() => setCurrentView(View.TERMS)} />;
@@ -272,7 +291,10 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
           event={selectedEvent}
           user={user}
           isSharedGuest={isSharedGuestLock}
+          notificationContext={notificationContext}
+          onClearNotificationContext={onClearNotificationContext}
           onBack={() => {
+            onClearNotificationContext?.();
             if (isSharedGuestLock) {
               onRequireLogin();
               return;
@@ -330,6 +352,16 @@ const App: React.FC = () => {
   const isProcessingDeepLink = useRef(false);
   const isSharedGuestLock = !user && isSharedEntry;
 
+  useRegisterDevice(user?.id);
+  const {
+    banner: inAppBanner,
+    eventContext,
+    openBannerTarget,
+    dismissBanner,
+    clearEventContext,
+  } = useNotificationRouting(user?.id);
+  const pushPermission = usePushPermission(user?.id);
+
   const handleNav = (view: View, { username, eventData, resultId, mode, e }: { username?: string, eventData?: any, resultId?: string, mode?: 'FEED' | 'STORY', e?: any } = {}) => {
     setCurrentView(view);
     setProfileUsername(username || null);
@@ -351,6 +383,16 @@ const App: React.FC = () => {
   useEffect(() => {
     fetchSettings();
 
+    const handleSettingsUpdated = (e: any) => {
+      const detail = e?.detail;
+      if (detail?.key) {
+        setAppSettings((prev) => ({ ...prev, [detail.key]: detail.value }));
+      } else {
+        fetchSettings();
+      }
+    };
+    window.addEventListener('arena_settings_updated', handleSettingsUpdated);
+
     // Realtime subscription for settings
     const channel = supabase
       .channel('app_settings_changes')
@@ -360,6 +402,7 @@ const App: React.FC = () => {
       .subscribe();
 
     return () => {
+      window.removeEventListener('arena_settings_updated', handleSettingsUpdated);
       supabase.removeChannel(channel);
     };
   }, []);
@@ -379,6 +422,11 @@ const App: React.FC = () => {
   const currentViewRef = useRef(currentView);
   const userRef = useRef<User | null>(user);
   const isSharedGuestLockRef = useRef(isSharedGuestLock);
+  const appSettingsRef = useRef<Record<string, any>>(appSettings);
+
+  useEffect(() => {
+    appSettingsRef.current = appSettings;
+  }, [appSettings]);
   const isMountedRef = useRef(true);
   // Initialize the consent flag as true by default to avoid blocking existing users
   const hasValidConsentRef = useRef<boolean | null>(true);
@@ -459,6 +507,8 @@ const App: React.FC = () => {
 
   const handleLogout = async () => {
     try {
+      // Remove token push do aparelho antes de encerrar sessão
+      await unregisterDeviceOnLogout(user?.id);
       // Logout do Supabase (limpa o storage nativo)
       await supabase.auth.signOut();
       
@@ -862,6 +912,27 @@ const App: React.FC = () => {
 
   }, []);
 
+  // Gatilho contextual de permissão push (2ª visita na Home ou 1º favorito) + toast global
+  useEffect(() => {
+    if (user?.id && user?.profile_completed && currentView === View.EVENTS) {
+      void pushPermission.maybePromptFromHome();
+    }
+  }, [user?.id, user?.profile_completed, currentView]);
+
+  useEffect(() => {
+    const onFavPrompt = () => void pushPermission.maybePromptFromFavorite();
+    const onGlobalToast = (e: Event) => {
+      const msg = (e as CustomEvent<string>).detail;
+      if (msg) setToast(msg);
+    };
+    window.addEventListener('arena_favorites_prompt_push', onFavPrompt);
+    window.addEventListener('arena_toast', onGlobalToast);
+    return () => {
+      window.removeEventListener('arena_favorites_prompt_push', onFavPrompt);
+      window.removeEventListener('arena_toast', onGlobalToast);
+    };
+  }, [pushPermission.maybePromptFromFavorite]);
+
   // Notificações em Tempo Real (Global) com cleanup adequado por usuário
   useEffect(() => {
     if (!user?.id) return;
@@ -937,6 +1008,12 @@ const App: React.FC = () => {
 
       if (!user && !publicViews.includes(view)) {
         setShowLoginModal(true);
+        return;
+      }
+
+      // Bloqueia módulos ocultados nos bastidores para usuários não-master
+      if (isModuleHiddenForUser(view, appSettingsRef.current, userRef.current)) {
+        setToast('Módulo temporariamente oculto para ajustes.');
         return;
       }
 
@@ -1076,7 +1153,6 @@ if (initializing) {
             {/* Mobile-style Frame for Web */}
             <div 
               className="flex-1 w-full max-w-md mx-auto relative flex flex-col bg-[#0F0A05] shadow-2xl overflow-hidden lg:h-[90vh] lg:flex-none lg:my-auto lg:rounded-[40px] lg:border lg:border-white/5"
-              style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
             >
               <ErrorBoundary>
                 <ViewRenderer 
@@ -1087,6 +1163,9 @@ if (initializing) {
                   selectedResultId={selectedResultId}
                   profileUsername={profileUsername}
                   mediaCreationMode={mediaCreationMode}
+                  appSettings={appSettings}
+                  notificationContext={eventContext}
+                  onClearNotificationContext={clearEventContext}
                   isSharedGuestLock={isSharedGuestLock}
                   onRequireLogin={() => setShowLoginModal(true)}
                   fetchProfile={fetchProfile}
@@ -1105,7 +1184,20 @@ if (initializing) {
           </div>
           <CallBar />
           <CallScreen />
-          {user && user.profile_completed && <PushOnboardingModal userId={user.id} />}
+          <InAppBanner
+            banner={inAppBanner}
+            onOpen={() => void openBannerTarget()}
+            onDismiss={dismissBanner}
+          />
+          <PermissionExplainerModal
+            isOpen={pushPermission.explainerOpen}
+            origin={pushPermission.explainerOrigin}
+            status={pushPermission.status}
+            requesting={pushPermission.requesting}
+            onAllow={() => void pushPermission.confirmAllow()}
+            onDismiss={() => void pushPermission.dismissExplainer()}
+            onOpenSettings={pushPermission.openSettings}
+          />
           
           <ShareEventModal
             event={shareModalEvent}

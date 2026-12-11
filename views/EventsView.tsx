@@ -15,6 +15,7 @@ import {
   getAvailableEventYears,
   getDefaultSelectedYear,
 } from '../lib/eventUtils';
+import { FavoriteButton, FavoritesSection, useFavorites } from '../features/favorites';
 
 const MOCK_CIRCUITS: Circuito[] = [
   { id: 'todos', nome: 'Todos os circuitos', slug: 'todos', ativo: true, destaque: true, ordem: 0 },
@@ -85,8 +86,15 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
   const longPressTimer = React.useRef<any>(null);
   const isAdminMaster = isAdminMasterUser(user);
   const [selectedYear, setSelectedYear] = useState<number | 'ALL'>(new Date().getFullYear());
+  const [showFavoritesTab, setShowFavoritesTab] = useState(false);
   const [togglingHideId, setTogglingHideId] = useState<string | null>(null);
   const [togglingYearHide, setTogglingYearHide] = useState(false);
+  const savedFavorites = useFavorites({
+    userId: user?.id,
+    onFirstFavoritePushPrompt: () => {
+      window.dispatchEvent(new CustomEvent('arena_favorites_prompt_push'));
+    },
+  });
 
   const [selectedState, setSelectedState] = useState('');
   const [selectedCircuit, setSelectedCircuit] = useState('todos');
@@ -396,7 +404,7 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
 
   return (
     <div className="flex-1 bg-background-dark overflow-y-auto">
-      <div className="px-6 py-6 pb-40 min-h-screen bg-background-dark">
+      <div className="px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-40 min-h-screen bg-background-dark">
       <header className="mb-6 -mx-6 px-6">
         <div className="flex justify-between items-center mb-6">
           {!isSearchOpen ? (
@@ -570,9 +578,9 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
                             <button
                               key={`year-tab-${year}`}
                               type="button"
-                              onClick={() => setSelectedYear(year)}
+                              onClick={() => { setShowFavoritesTab(false); setSelectedYear(year); }}
                               className={`h-9 px-4 rounded-full font-black text-[11px] uppercase tracking-widest whitespace-nowrap transition-all border flex items-center gap-1.5 ${
-                                isSelectedYear
+                                !showFavoritesTab && isSelectedYear
                                   ? yearAllHidden
                                     ? 'bg-neutral-300 border-neutral-200 text-neutral-900 shadow-lg'
                                     : 'bg-[#D4AF37] border-[#D4AF37] text-background-dark shadow-lg shadow-[#D4AF37]/20'
@@ -595,9 +603,9 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
                         {availableYears.length > 1 && (
                           <button
                             type="button"
-                            onClick={() => setSelectedYear('ALL')}
+                            onClick={() => { setShowFavoritesTab(false); setSelectedYear('ALL'); }}
                             className={`h-9 px-4 rounded-full font-black text-[11px] uppercase tracking-widest whitespace-nowrap transition-all border flex items-center ${
-                              selectedYear === 'ALL'
+                              !showFavoritesTab && selectedYear === 'ALL'
                                 ? 'bg-[#D4AF37] border-[#D4AF37] text-background-dark'
                                 : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
                             }`}
@@ -605,6 +613,26 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
                             Todas
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => setShowFavoritesTab((prev) => !prev)}
+                          className={`h-9 px-4 rounded-full font-black text-[11px] uppercase tracking-widest whitespace-nowrap transition-all border flex items-center gap-1.5 ${
+                            showFavoritesTab
+                              ? 'bg-[#ECA413] border-[#ECA413] text-black shadow-lg shadow-[#ECA413]/25'
+                              : 'bg-white/5 border-white/10 text-white/70 hover:text-white'
+                          }`}
+                        >
+                          <span className="material-icons text-[14px] leading-none">
+                            {showFavoritesTab ? 'bookmark' : 'bookmark_border'}
+                          </span>
+                          <span>Meus favoritos</span>
+                          {savedFavorites.favoriteIds.length > 0 && (
+                            <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-black ${showFavoritesTab ? 'bg-black/20 text-black' : 'bg-[#ECA413]/20 text-[#ECA413]'}`}>
+                              {savedFavorites.favoriteIds.length}
+                            </span>
+                          )}
+                        </button>
                       </div>
 
                       {isAdminMaster && activeYearNumber !== null && selectedYearEvents.length > 0 && (
@@ -632,7 +660,14 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
                   </div>
                 )}
 
-                {filteredEvents.length === 0 ? (
+                {showFavoritesTab ? (
+                  <FavoritesSection
+                    events={events}
+                    favoriteIds={savedFavorites.favoriteIds}
+                    onOpenEvent={handleCardClick}
+                    onRemoveFavorite={(id, e) => void savedFavorites.toggleFavorite(id, e)}
+                  />
+                ) : filteredEvents.length === 0 ? (
                   <div className="py-14 px-6 text-center rounded-[32px] bg-white/5 border border-dashed border-white/10">
                     <span className="material-icons text-3xl text-white/20 mb-2">event_busy</span>
                     <p className="text-white/50 text-xs font-black uppercase tracking-widest">
@@ -732,6 +767,11 @@ const EventsView: React.FC<EventsViewProps> = ({ publicEventId, onLoginPrompt, u
                                   <span className="text-[10px] font-black text-white drop-shadow-lg">{likesCount[event.id]}</span>
                                 )}
                               </div>
+                              <FavoriteButton
+                                isFavorite={savedFavorites.isFavorited(event.id)}
+                                disabled={savedFavorites.isToggling(event.id)}
+                                onToggle={(e) => void savedFavorites.toggleFavorite(event.id, e)}
+                              />
                               <button onClick={(e) => handleShare(event, e)} className="w-11 h-11 rounded-2xl bg-black/40 backdrop-blur-xl border border-white/20 text-white"><span className="material-icons text-xl">share</span></button>
                             </div>
                           </div>
