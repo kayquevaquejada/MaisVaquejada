@@ -6,6 +6,7 @@ interface ConfirmChangeNotifyModalProps {
   loadingCount: boolean;
   submitting: boolean;
   onSaveAndNotify: () => void;
+  onSaveAndTestForSelf?: () => void;
   onSaveWithoutNotify: () => void;
   onCancel: () => void;
 }
@@ -16,6 +17,7 @@ export const ConfirmChangeNotifyModal: React.FC<ConfirmChangeNotifyModalProps> =
   loadingCount,
   submitting,
   onSaveAndNotify,
+  onSaveAndTestForSelf,
   onSaveWithoutNotify,
   onCancel,
 }) => {
@@ -56,6 +58,17 @@ export const ConfirmChangeNotifyModal: React.FC<ConfirmChangeNotifyModalProps> =
           >
             {submitting ? 'Salvando...' : 'Salvar e notificar'}
           </button>
+
+          {onSaveAndTestForSelf && (
+            <button
+              type="button"
+              disabled={submitting || loadingCount}
+              onClick={onSaveAndTestForSelf}
+              className="w-full min-h-[46px] rounded-2xl bg-[#ECA413]/15 border border-[#ECA413]/40 text-[#ECA413] font-black text-xs uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
+            >
+              Salvar e testar só no meu aparelho
+            </button>
+          )}
 
           <button
             type="button"

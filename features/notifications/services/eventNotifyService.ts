@@ -4,12 +4,14 @@ import type { NotificationLogSummary } from '../types/Notification';
 export async function previewNewVaquejadaRecipients(input: {
   location?: string;
   category?: string;
+  testMode?: boolean;
 }): Promise<{ recipientCount: number; quietHours: boolean }> {
   const { data, error } = await supabase.functions.invoke('notify-new-vaquejada', {
     body: {
       action: 'preview',
       location: input.location || '',
       category: input.category || '',
+      testMode: Boolean(input.testMode),
     },
   });
   if (error) {
@@ -25,17 +27,20 @@ export async function previewNewVaquejadaRecipients(input: {
 export async function dispatchNewVaquejadaNotification(input: {
   vaquejadaId: string;
   customMessage?: string;
+  testMode?: boolean;
 }): Promise<{
   delivered: number;
   failed: number;
   scheduled?: boolean;
   alreadySent?: boolean;
+  testMode?: boolean;
 }> {
   const { data, error } = await supabase.functions.invoke('notify-new-vaquejada', {
     body: {
       action: 'send',
       vaquejadaId: input.vaquejadaId,
       customMessage: input.customMessage || '',
+      testMode: Boolean(input.testMode),
     },
   });
   if (error) {
@@ -48,17 +53,20 @@ export async function dispatchNewVaquejadaNotification(input: {
     failed: Number(data?.failed || 0),
     scheduled: Boolean(data?.scheduled),
     alreadySent: Boolean(data?.alreadySent),
+    testMode: Boolean(data?.testMode),
   };
 }
 
 export async function resendVaquejadaNotification(input: {
   vaquejadaId: string;
   customMessage?: string;
-}): Promise<{ delivered: number; failed: number }> {
+  testMode?: boolean;
+}): Promise<{ delivered: number; failed: number; testMode?: boolean }> {
   const { data, error } = await supabase.functions.invoke('resend-vaquejada-notification', {
     body: {
       vaquejadaId: input.vaquejadaId,
       customMessage: input.customMessage || '',
+      testMode: Boolean(input.testMode),
     },
   });
   if (error) {
@@ -69,6 +77,7 @@ export async function resendVaquejadaNotification(input: {
   return {
     delivered: Number(data?.delivered || 0),
     failed: Number(data?.failed || 0),
+    testMode: Boolean(data?.testMode),
   };
 }
 
@@ -88,7 +97,8 @@ export async function queueEventChangeNotification(input: {
   before: Record<string, any>;
   after: Record<string, any>;
   notifyUsers: boolean;
-}): Promise<{ queued?: boolean; skipped?: boolean }> {
+  testMode?: boolean;
+}): Promise<{ queued?: boolean; skipped?: boolean; testMode?: boolean; delivered?: number }> {
   const { data, error } = await supabase.functions.invoke('notify-vaquejada-change', {
     body: {
       action: 'queue',
@@ -96,12 +106,14 @@ export async function queueEventChangeNotification(input: {
       before: input.before,
       after: input.after,
       notifyUsers: input.notifyUsers,
+      testMode: Boolean(input.testMode),
     },
   });
   if (error) {
     console.error('[eventNotifyService] Erro ao registrar alteração:', error);
     throw new Error(error.message || 'Erro ao notificar alterações.');
   }
+  if (data?.error) throw new Error(data.error);
   return data || {};
 }
 

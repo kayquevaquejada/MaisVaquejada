@@ -556,13 +556,13 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         };
     };
 
-    const executePublishNewEvent = async (withNotify: boolean) => {
+    const executePublishNewEvent = async (withNotify: boolean, testMode = false) => {
         setSendConfirmState((prev) => ({ ...prev, submitting: true }));
         setLoading(true);
         try {
             const payload = {
                 ...buildEventPayload(),
-                notify_users: withNotify,
+                notify_users: withNotify && !testMode,
                 notification_message: withNotify ? (eventForm.notification_message || '').trim() : null,
             };
             const { data: created, error } = await supabase
@@ -589,9 +589,12 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                 const result = await dispatchNewVaquejadaNotification({
                     vaquejadaId: created.id,
                     customMessage: payload.notification_message || '',
+                    testMode,
                 });
                 fetchEvents();
-                if (result.scheduled) {
+                if (testMode) {
+                    alert(`Vaquejada publicada. Notificação de TESTE enviada só para o seu aparelho (${result.delivered} dispositivo(s)).`);
+                } else if (result.scheduled) {
                     alert('Vaquejada publicada. Notificação agendada para as 08h (janela de silêncio 22h–07h).');
                 } else {
                     alert(`Vaquejada publicada. Notificação enviada para ${result.delivered} usuário(s).`);
@@ -611,7 +614,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         }
     };
 
-    const executeSaveEditedEvent = async (notifyFollowers: boolean) => {
+    const executeSaveEditedEvent = async (notifyFollowers: boolean, testMode = false) => {
         setChangeConfirmState((prev) => ({ ...prev, submitting: true }));
         setLoading(true);
         try {
@@ -626,6 +629,7 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                         before: originalEventSnapshot,
                         after: payload,
                         notifyUsers: notifyFollowers,
+                        testMode,
                     });
                 } catch (chgErr: any) {
                     console.error('[AdminView] Falha ao notificar alteração:', chgErr);
@@ -635,9 +639,11 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
 
             setChangeConfirmState((prev) => ({ ...prev, open: false, submitting: false }));
             alert(
-                notifyFollowers
-                    ? 'Evento atualizado! Os usuários que favoritaram serão avisados em instantes.'
-                    : 'Evento atualizado sem disparar notificações.'
+                testMode
+                    ? 'Evento atualizado! Notificação de TESTE enviada só para o seu aparelho.'
+                    : notifyFollowers
+                        ? 'Evento atualizado! Os usuários que favoritaram serão avisados em instantes.'
+                        : 'Evento atualizado sem disparar notificações.'
             );
             setSubviewEvents('HOME');
             setEventForm({});
@@ -678,18 +684,23 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
         setEventLogsModal({ event: ev, logs, loading: false, resending: false });
     };
 
-    const handleResendEventNotification = async (ev: any) => {
-        if (!confirm(`Confirmar reenvio de notificação para "${ev.title}"? (Limite: 1 reenvio a cada 24h)`)) return;
+    const handleResendEventNotification = async (ev: any, testMode = false) => {
+        if (!testMode && !confirm(`Confirmar reenvio de notificação para "${ev.title}"? (Limite: 1 reenvio a cada 24h)`)) return;
         setEventLogsModal((prev) => (prev ? { ...prev, resending: true } : prev));
         try {
             const res = await resendVaquejadaNotification({
                 vaquejadaId: ev.id,
                 customMessage: ev.notification_message || '',
+                testMode,
             });
             const logs = await fetchEventNotificationLogs(ev.id);
             fetchEvents();
             setEventLogsModal((prev) => (prev ? { ...prev, logs, resending: false } : prev));
-            alert(`Reenvio concluído para ${res.delivered} dispositivo(s).`);
+            alert(
+                testMode
+                    ? `Teste enviado só para o seu aparelho (${res.delivered} dispositivo(s)).`
+                    : `Reenvio concluído para ${res.delivered} dispositivo(s).`
+            );
         } catch (err: any) {
             setEventLogsModal((prev) => (prev ? { ...prev, resending: false } : prev));
             alert(err?.message || 'Não foi possível reenviar a notificação.');
@@ -2065,8 +2076,9 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                         }
                         customMessage={eventForm.notification_message || ''}
                         imageUrl={eventForm.image_url || null}
-                        onPublishAndNotify={() => void executePublishNewEvent(true)}
-                        onPublishWithoutNotify={() => void executePublishNewEvent(false)}
+                        onPublishAndNotify={() => void executePublishNewEvent(true, false)}
+                        onPublishTestForSelf={() => void executePublishNewEvent(true, true)}
+                        onPublishWithoutNotify={() => void executePublishNewEvent(false, false)}
                         onCancel={() => setSendConfirmState((prev) => ({ ...prev, open: false }))}
                     />
                     <ConfirmChangeNotifyModal
@@ -2074,8 +2086,9 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                         loadingCount={changeConfirmState.loadingCount}
                         submitting={changeConfirmState.submitting}
                         recipientCount={changeConfirmState.recipientCount}
-                        onSaveAndNotify={() => void executeSaveEditedEvent(true)}
-                        onSaveWithoutNotify={() => void executeSaveEditedEvent(false)}
+                        onSaveAndNotify={() => void executeSaveEditedEvent(true, false)}
+                        onSaveAndTestForSelf={() => void executeSaveEditedEvent(true, true)}
+                        onSaveWithoutNotify={() => void executeSaveEditedEvent(false, false)}
                         onCancel={() => setChangeConfirmState((prev) => ({ ...prev, open: false }))}
                     />
                 </div>
@@ -2191,10 +2204,18 @@ const AdminView: React.FC<AdminViewProps> = ({ user }) => {
                                 <button
                                     type="button"
                                     disabled={eventLogsModal.resending}
-                                    onClick={() => void handleResendEventNotification(eventLogsModal.event)}
+                                    onClick={() => void handleResendEventNotification(eventLogsModal.event, false)}
                                     className="w-full min-h-[46px] rounded-2xl bg-[#ECA413] text-black font-black text-xs uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
                                 >
-                                    {eventLogsModal.resending ? 'Reenviando...' : 'Reenviar notificação (máx. 1/24h)'}
+                                    {eventLogsModal.resending ? 'Enviando...' : 'Reenviar notificação (máx. 1/24h)'}
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={eventLogsModal.resending}
+                                    onClick={() => void handleResendEventNotification(eventLogsModal.event, true)}
+                                    className="w-full min-h-[44px] rounded-2xl bg-[#ECA413]/15 border border-[#ECA413]/40 text-[#ECA413] font-black text-xs uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
+                                >
+                                    Enviar teste só para o meu aparelho
                                 </button>
                             </div>
                         </div>

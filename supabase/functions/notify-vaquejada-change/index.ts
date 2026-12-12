@@ -1,5 +1,11 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
-import { corsHeaders, createServiceClient, verifyAdminCaller } from '../_shared/pushSender.ts';
+import {
+  corsHeaders,
+  createServiceClient,
+  DeviceTokenRow,
+  sendPushInBatches,
+  verifyAdminCaller,
+} from '../_shared/pushSender.ts';
 
 const RELEVANT_FIELDS = [
   'start_date',
@@ -36,7 +42,14 @@ serve(async (req) => {
     if (auth instanceof Response) return auth;
 
     const body = await req.json().catch(() => ({}));
-    const { action = 'queue', vaquejadaId, before = {}, after = {}, notifyUsers = true } = body;
+    const {
+      action = 'queue',
+      vaquejadaId,
+      before = {},
+      after = {},
+      notifyUsers = true,
+      testMode = false,
+    } = body;
 
     if (!vaquejadaId) {
       return new Response(JSON.stringify({ error: 'vaquejadaId obrigatório.' }), {
@@ -81,6 +94,73 @@ serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 200,
       });
+    }
+
+    if (testMode) {
+      const { data: myTokensData } = await supabaseClient
+        .from('device_tokens')
+        .select('id, user_id, token, platform')
+        .eq('user_id', auth.userId)
+        .eq('notifications_enabled', true);
+
+      const myTokens: DeviceTokenRow[] = myTokensData || [];
+      if (myTokens.length === 0) {
+        return new Response(
+          JSON.stringify({
+            error: 'Nenhum token ativo encontrado para o seu usuário/aparelho. Ative as notificações no app antes de testar.',
+          }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+        );
+      }
+
+      const eventTitle = after?.title || before?.title || 'Vaquejada';
+      const { data: logRow } = await supabaseClient
+        .from('notification_logs')
+        .insert({
+          vaquejada_id: vaquejadaId,
+          type: 'event_changed',
+          sent_by: auth.userId,
+          total_targets: myTokens.length,
+          metadata: { testMode: true, testUserId: auth.userId, changes },
+        })
+        .select('id')
+        .single();
+
+      const summary = await sendPushInBatches(supabaseClient, myTokens, () => ({
+        title: '[TESTE] Alteração no evento',
+        body: `${eventTitle} teve informações atualizadas (teste Admin).`,
+        androidChannelId: 'alteracoes_importantes',
+        data: {
+          type: 'event_changed',
+          vaquejadaId: String(vaquejadaId),
+          logId: logRow?.id ? String(logRow.id) : '',
+          changes: JSON.stringify(changes),
+          route: `/v/${vaquejadaId}`,
+          testMode: 'true',
+        },
+      }));
+
+      if (logRow?.id) {
+        await supabaseClient
+          .from('notification_logs')
+          .update({
+            total_targets: summary.totalTargets,
+            delivered: summary.delivered,
+            failed: summary.failed,
+            tokens_removed: summary.tokensRemoved,
+          })
+          .eq('id', logRow.id);
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          testMode: true,
+          delivered: summary.delivered,
+          failed: summary.failed,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+      );
     }
 
     // Se a data mudou, limpa lembretes antigos para recalcular as novas janelas

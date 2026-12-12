@@ -264,12 +264,18 @@ test('BUG-025: safe-area iOS ajustada e chaves de visibilidade de módulos exclu
 test('BUG-026: módulos isolados features/notifications, features/favorites, backend seguro e Info.plist UIBackgroundModes', () => {
   assert.equal(fs.existsSync(path.join(root, 'features/notifications/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'features/favorites/index.ts')), true);
-  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261211_notifications_favorites_reminders.sql')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261211_01_tables_rls_notifications_favorites.sql')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261211_02_triggers_notifications_favorites.sql')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261211_03_cron_scheduled_notifications.sql')), true);
   assert.equal(fs.existsSync(path.join(root, 'supabase/functions/notify-new-vaquejada/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'supabase/functions/resend-vaquejada-notification/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'supabase/functions/notify-vaquejada-change/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'supabase/functions/process-scheduled-notifications/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'supabase/functions/track-notification-open/index.ts')), true);
+
+  const notifyFn = read('supabase/functions/notify-new-vaquejada/index.ts');
+  assert.match(notifyFn, /testMode/);
+  assert.match(notifyFn, /\[TESTE\]/);
 
   const plist = read('ios/App/App/Info.plist');
   assert.match(plist, /<key>UIBackgroundModes<\/key>/);

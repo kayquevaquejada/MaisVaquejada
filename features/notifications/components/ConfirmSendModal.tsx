@@ -13,6 +13,7 @@ interface ConfirmSendModalProps {
   customMessage?: string;
   imageUrl?: string | null;
   onPublishAndNotify: () => void;
+  onPublishTestForSelf?: () => void;
   onPublishWithoutNotify: () => void;
   onCancel: () => void;
 }
@@ -29,6 +30,7 @@ export const ConfirmSendModal: React.FC<ConfirmSendModalProps> = ({
   customMessage,
   imageUrl,
   onPublishAndNotify,
+  onPublishTestForSelf,
   onPublishWithoutNotify,
   onCancel,
 }) => {
@@ -84,6 +86,17 @@ export const ConfirmSendModal: React.FC<ConfirmSendModalProps> = ({
           >
             {submitting ? 'Publicando e enviando...' : 'Publicar e notificar'}
           </button>
+
+          {onPublishTestForSelf && (
+            <button
+              type="button"
+              disabled={submitting || loadingCount}
+              onClick={onPublishTestForSelf}
+              className="w-full min-h-[46px] rounded-2xl bg-[#ECA413]/15 border border-[#ECA413]/40 text-[#ECA413] font-black text-xs uppercase tracking-widest active:scale-95 transition-transform disabled:opacity-50"
+            >
+              Publicar e testar só no meu aparelho
+            </button>
+          )}
 
           <button
             type="button"

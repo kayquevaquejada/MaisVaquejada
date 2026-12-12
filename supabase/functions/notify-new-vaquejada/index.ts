@@ -85,8 +85,25 @@ serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const action = body.action || 'send';
+    const testMode = Boolean(body.testMode);
 
     if (action === 'preview') {
+      if (testMode) {
+        const { data: myTokens } = await supabaseClient
+          .from('device_tokens')
+          .select('id')
+          .eq('user_id', auth.userId)
+          .eq('notifications_enabled', true);
+        return new Response(
+          JSON.stringify({
+            recipientCount: (myTokens || []).length > 0 ? 1 : 0,
+            deviceCount: (myTokens || []).length,
+            quietHours: false,
+            testMode: true,
+          }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+        );
+      }
       const { uniqueUsers, tokens } = await getEligibleRecipients(
         supabaseClient,
         { location: body.location, category: body.category },
@@ -121,6 +138,82 @@ serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 404,
       });
+    }
+
+    if (testMode) {
+      const { data: myTokensData, error: myTokErr } = await supabaseClient
+        .from('device_tokens')
+        .select('id, user_id, token, platform')
+        .eq('user_id', auth.userId)
+        .eq('notifications_enabled', true);
+
+      if (myTokErr) throw myTokErr;
+      const myTokens: DeviceTokenRow[] = myTokensData || [];
+      if (myTokens.length === 0) {
+        return new Response(
+          JSON.stringify({
+            error: 'Nenhum token ativo encontrado para o seu usuário/aparelho. Ative as notificações no app antes de testar.',
+          }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+        );
+      }
+
+      const customMsg = (body.customMessage ?? event.notification_message ?? '').trim();
+      const formattedDate = formatEventDateBrasilia(event.start_date, event.date_day, event.date_month);
+      const finalBody = customMsg
+        ? customMsg.slice(0, 120)
+        : `${event.title} – ${event.location || event.park}, ${formattedDate}`;
+
+      const { data: logRow } = await supabaseClient
+        .from('notification_logs')
+        .insert({
+          vaquejada_id: vaquejadaId,
+          type: 'new_vaquejada',
+          sent_by: auth.userId,
+          total_targets: myTokens.length,
+          metadata: { title: event.title, customMessage: customMsg || null, testMode: true, testUserId: auth.userId },
+        })
+        .select('id')
+        .single();
+
+      const summary = await sendPushInBatches(supabaseClient, myTokens, () => ({
+        title: '[TESTE] Nova vaquejada! 🐎',
+        body: finalBody,
+        imageUrl: event.image_url || null,
+        androidChannelId: 'novas_vaquejadas',
+        data: {
+          type: 'new_vaquejada',
+          vaquejadaId: String(event.id),
+          logId: logRow?.id ? String(logRow.id) : '',
+          route: `/v/${event.id}`,
+          testMode: 'true',
+        },
+      }));
+
+      if (logRow?.id) {
+        await supabaseClient
+          .from('notification_logs')
+          .update({
+            total_targets: summary.totalTargets,
+            delivered: summary.delivered,
+            failed: summary.failed,
+            tokens_removed: summary.tokensRemoved,
+          })
+          .eq('id', logRow.id);
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          testMode: true,
+          vaquejadaId,
+          delivered: summary.delivered,
+          failed: summary.failed,
+          tokensRemoved: summary.tokensRemoved,
+          totalTargets: summary.totalTargets,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
+      );
     }
 
     if (event.is_paused) {
