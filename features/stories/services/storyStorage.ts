@@ -1,122 +1,121 @@
 import { supabase } from '../../../lib/supabase';
-import { compressMediaImage, validateUploadBlob } from '../../../shared/media';
+import { createLogger, MediaKind } from '../../../shared/media';
 
-const BUCKET_NAME = 'vaquejadas';
+const logger = createLogger('storyStorage');
 
-export interface UploadedStoryAsset {
-  storyId: string;
+export interface SignedUploadTarget {
   storagePath: string;
+  signedUrl: string;
   publicUrl: string;
 }
 
-function createStoryUuid(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
-    return v.toString(16);
+export async function requestStorySignedUpload(params: {
+  mimeType: string;
+  sizeBytes: number;
+  mediaType: MediaKind;
+  durationSeconds: number;
+}): Promise<SignedUploadTarget> {
+  const { data, error } = await supabase.functions.invoke('media-upload', {
+    body: {
+      action: 'sign',
+      scope: 'story',
+      mimeType: params.mimeType,
+      sizeBytes: params.sizeBytes,
+      durationSeconds: params.durationSeconds,
+    },
   });
-}
 
-export async function uploadStoryMedia(
-  userId: string,
-  rawBlob: Blob,
-  mediaType: 'image' | 'video',
-  options?: {
-    onProgress?: (pct: number) => void;
-    signal?: AbortSignal;
+  if (error || !data?.signedUrl || !data?.storagePath) {
+    logger.error('Falha ao obter URL assinada do Story', error || data);
+    throw new Error(
+      (data as { error?: string } | null)?.error ||
+        error?.message ||
+        'Não foi possível iniciar o envio do status.'
+    );
   }
-): Promise<UploadedStoryAsset> {
-  const onProgress = options?.onProgress;
-  const signal = options?.signal;
-
-  if (signal?.aborted) {
-    throw new Error('Publicação cancelada.');
-  }
-
-  onProgress?.(15);
-
-  let uploadBlob: Blob = rawBlob;
-  let ext = 'jpg';
-  let contentType = 'image/jpeg';
-
-  if (mediaType === 'image') {
-    const compressed = await compressMediaImage(rawBlob, {
-      maxLongestSide: 1920,
-      quality: 0.8,
-      maxFileSizeMB: 2.0,
-    });
-    uploadBlob = compressed.blob;
-  } else {
-    ext = 'mp4';
-    contentType = rawBlob.type || 'video/mp4';
-  }
-
-  if (signal?.aborted) {
-    throw new Error('Publicação cancelada.');
-  }
-
-  validateUploadBlob(uploadBlob);
-  onProgress?.(45);
-
-  const storyId = createStoryUuid();
-  const storagePath = `stories/${userId}/${storyId}.${ext}`;
-  const arrayBuffer = await uploadBlob.arrayBuffer();
-
-  if (signal?.aborted) {
-    throw new Error('Publicação cancelada.');
-  }
-
-  onProgress?.(65);
-
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET_NAME)
-    .upload(storagePath, arrayBuffer, {
-      cacheControl: '3600',
-      upsert: false,
-      contentType,
-    });
-
-  if (uploadError) {
-    console.error('[storyStorage] Erro no upload para Storage:', uploadError);
-    throw new Error('Falha ao enviar mídia do Story. Verifique sua conexão e tente novamente.');
-  }
-
-  if (signal?.aborted) {
-    await removeStoryStorageObject(storagePath);
-    throw new Error('Publicação cancelada.');
-  }
-
-  const { data: urlData } = supabase.storage.from(BUCKET_NAME).getPublicUrl(storagePath);
-  if (!urlData?.publicUrl) {
-    await removeStoryStorageObject(storagePath);
-    throw new Error('Não foi possível gerar a URL pública do Story.');
-  }
-
-  onProgress?.(85);
 
   return {
-    storyId,
-    storagePath,
-    publicUrl: urlData.publicUrl,
+    storagePath: String(data.storagePath),
+    signedUrl: String(data.signedUrl),
+    publicUrl: String(data.publicUrl),
   };
 }
 
-export async function removeStoryStorageObject(storagePath: string): Promise<void> {
-  if (!storagePath) return;
+function uploadWithXhr(
+  signedUrl: string,
+  blob: Blob,
+  mimeType: string,
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+
+    const onAbort = () => {
+      xhr.abort();
+      reject(new Error('Envio cancelado pelo usuário.'));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        reject(new Error('Envio cancelado pelo usuário.'));
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(92, Math.round((ev.loaded / ev.total) * 92));
+        onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      signal?.removeEventListener('abort', onAbort);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(94);
+        resolve();
+      } else {
+        reject(new Error(`Falha ao enviar arquivo (código ${xhr.status}).`));
+      }
+    };
+
+    xhr.onerror = () => {
+      signal?.removeEventListener('abort', onAbort);
+      reject(new Error('Conexão perdida durante o envio. Tente novamente.'));
+    };
+
+    xhr.open('PUT', signedUrl, true);
+    xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
+    xhr.send(blob);
+  });
+}
+
+export async function uploadBlobToSignedUrl(
+  signedUrl: string,
+  blob: Blob,
+  mimeType: string,
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal
+): Promise<void> {
   try {
-    await supabase.storage.from(BUCKET_NAME).remove([storagePath]);
-  } catch (err) {
-    console.warn('[storyStorage] Falha ao remover arquivo órfão:', storagePath, err);
+    await uploadWithXhr(signedUrl, blob, mimeType, onProgress, signal);
+  } catch (firstErr) {
+    if (signal?.aborted) throw firstErr;
+    // Retentativa automática única em queda momentânea de rede
+    logger.warn('Tentando reenvio automático após erro de upload', firstErr);
+    await uploadWithXhr(signedUrl, blob, mimeType, onProgress, signal);
   }
 }
 
-export function extractStoryStoragePath(publicUrl?: string): string | null {
-  if (!publicUrl || !publicUrl.includes(`/storage/v1/object/public/${BUCKET_NAME}/`)) {
-    return null;
+export async function abortStoryStorageUpload(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
+  try {
+    await supabase.functions.invoke('media-upload', {
+      body: { action: 'abort', paths },
+    });
+  } catch (err) {
+    logger.warn('Não foi possível limpar arquivo órfão do Story', err);
   }
-  const part = publicUrl.split(`/${BUCKET_NAME}/`)[1];
-  return part ? part.split('?')[0] : null;
 }

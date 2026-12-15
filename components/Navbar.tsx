@@ -94,7 +94,7 @@ const Navbar: React.FC<NavbarProps> = ({ currentView, user, appSettings, isShare
     }
 
     // Áreas que exigem login
-    const restrictedViews = [View.SOCIAL, View.PROFILE, View.SETTINGS, View.MEDIA_CREATION];
+    const restrictedViews = [View.SOCIAL, View.PROFILE, View.SETTINGS];
     
     if (!user && restrictedViews.includes(view)) {
       window.dispatchEvent(new CustomEvent('arena_show_login'));

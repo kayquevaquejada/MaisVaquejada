@@ -1,72 +1,62 @@
 import React from 'react';
-
-export const MAX_CAPTION_LENGTH = 2200;
+import { FEED_MAX_CAPTION_CHARS } from '../constants';
 
 interface CaptionInputProps {
-  caption: string;
-  location: string;
-  onChangeCaption: (val: string) => void;
-  onChangeLocation: (val: string) => void;
-  disabled?: boolean;
+  value: string;
+  onChange: (next: string) => void;
 }
 
-export const CaptionInput: React.FC<CaptionInputProps> = ({
-  caption,
-  location,
-  onChangeCaption,
-  onChangeLocation,
-  disabled = false,
-}) => {
+export function renderHighlightedCaption(text: string): React.ReactNode {
+  if (!text) return null;
+  const parts = text.split(/([@#][a-zA-Z0-9_À-ÿ]+)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('#') || part.startsWith('@')) {
+      return (
+        <span key={idx} className="text-[#ECA413] font-bold">
+          {part}
+        </span>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+export const CaptionInput: React.FC<CaptionInputProps> = ({ value, onChange }) => {
+  const remaining = FEED_MAX_CAPTION_CHARS - value.length;
+
   return (
-    <div className="space-y-4">
-      <div>
-        <div className="flex items-center justify-between mb-1.5 px-1">
-          <label
-            htmlFor="feed-post-caption"
-            className="text-[10px] font-black uppercase tracking-widest text-white/50"
-          >
-            Legenda (opcional)
-          </label>
-          <span
-            className={`text-[10px] font-bold ${
-              caption.length >= MAX_CAPTION_LENGTH ? 'text-[#ECA413]' : 'text-white/40'
-            }`}
-          >
-            {caption.length} / {MAX_CAPTION_LENGTH}
-          </span>
-        </div>
-        <textarea
-          id="feed-post-caption"
-          value={caption}
-          maxLength={MAX_CAPTION_LENGTH}
-          disabled={disabled}
-          onChange={(e) => onChangeCaption(e.target.value)}
-          rows={3}
-          placeholder="Escreva algo sobre esse momento na vaquejada..."
-          className="w-full rounded-2xl bg-white/5 border border-white/10 p-4 text-sm text-white placeholder:text-white/25 outline-none focus:border-[#ECA413] resize-none transition-colors disabled:opacity-50"
-        />
+    <div className="space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <label
+          htmlFor="mv-post-caption"
+          className="text-[10px] font-black uppercase tracking-widest text-white/50"
+        >
+          Legenda
+        </label>
+        <span
+          className={`text-[10px] font-bold ${
+            remaining < 100 ? 'text-[#ECA413]' : 'text-white/40'
+          }`}
+        >
+          {value.length} / {FEED_MAX_CAPTION_CHARS}
+        </span>
       </div>
 
-      <div>
-        <label
-          htmlFor="feed-post-location"
-          className="block text-[10px] font-black uppercase tracking-widest text-white/50 mb-1.5 px-1"
-        >
-          Localização (opcional)
-        </label>
-        <div className="flex items-center gap-2.5 rounded-2xl bg-white/5 border border-white/10 px-4 py-3 focus-within:border-[#ECA413] transition-colors">
-          <span className="material-icons text-[#ECA413] text-lg">place</span>
-          <input
-            id="feed-post-location"
-            type="text"
-            value={location}
-            disabled={disabled}
-            onChange={(e) => onChangeLocation(e.target.value)}
-            placeholder="Ex: Parque / Cidade - UF"
-            className="flex-1 bg-transparent text-xs text-white placeholder:text-white/25 outline-none disabled:opacity-50"
-          />
+      <textarea
+        id="mv-post-caption"
+        value={value}
+        maxLength={FEED_MAX_CAPTION_CHARS}
+        onChange={(e) => onChange(e.target.value.slice(0, FEED_MAX_CAPTION_CHARS))}
+        placeholder="Escreva uma legenda... Use @mencoes e #hashtags"
+        rows={4}
+        className="w-full rounded-2xl bg-[#1A1108] border border-white/10 p-4 text-sm text-white placeholder:text-white/35 outline-none focus:border-[#ECA413] resize-none leading-relaxed"
+      />
+
+      {value.trim().length > 0 && /[@#][a-zA-Z0-9_À-ÿ]+/.test(value) && (
+        <div className="rounded-xl bg-white/5 border border-white/5 px-3 py-2 text-xs text-white/80 leading-relaxed break-words">
+          {renderHighlightedCaption(value)}
         </div>
-      </div>
+      )}
     </div>
   );
 };

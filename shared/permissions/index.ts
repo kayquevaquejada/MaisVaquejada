@@ -1,2 +1,1 @@
-export * from './permissionService';
-export * from './PermissionPromptModal';
+export { openAppSettings } from '../media/permissions';

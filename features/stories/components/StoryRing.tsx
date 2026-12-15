@@ -1,83 +1,77 @@
 import React from 'react';
-import { ActiveStoryGroup } from '../types/Story';
+import { MAX_STORIES_PER_USER } from '../constants';
 
 interface StoryRingProps {
-  story: ActiveStoryGroup;
+  username: string;
+  avatarUrl: string;
+  hasActiveStory: boolean;
+  hasUnviewed: boolean;
+  activeCount?: number;
   isMe?: boolean;
-  showAddButton?: boolean;
   onPress: () => void;
   onAddPress?: () => void;
-  onProfilePress?: () => void;
 }
 
 export const StoryRing: React.FC<StoryRingProps> = ({
-  story,
+  username,
+  avatarUrl,
+  hasActiveStory,
+  hasUnviewed,
+  activeCount = 0,
   isMe = false,
-  showAddButton = false,
   onPress,
   onAddPress,
-  onProfilePress,
-}) => (
-  <div className="flex flex-col items-center gap-1.5 shrink-0">
-    <div className="relative w-[72px] h-[72px]">
-      <button
-        type="button"
-        data-testid={`story-item-${story.id}`}
-        onClick={onPress}
-        aria-label={
-          isMe
-            ? story.hasNew
-              ? 'Ver meu Story'
-              : 'Adicionar meu Story'
-            : `Ver Story de ${story.username}`
-        }
-        className={`w-full h-full rounded-full p-[2.5px] cursor-pointer active:scale-95 transition-transform ${
-          story.hasNew
-            ? 'bg-gradient-to-tr from-[#ECA413] via-[#8B4513] to-[#ECA413]'
-            : 'bg-white/10'
-        }`}
-      >
-        <div className="w-full h-full rounded-full border-[3px] border-background-dark overflow-hidden bg-neutral-800">
-          <img
-            src={story.avatar}
-            className="w-full h-full object-cover"
-            alt={isMe ? 'Meu Status' : story.username}
-            onError={(e) => {
-              (e.target as HTMLImageElement).src = `https://ui-avatars.com/api/?name=${encodeURIComponent(story.username || 'User')}&background=random`;
-            }}
-          />
-        </div>
-      </button>
+}) => {
+  const canAddMore = isMe && activeCount < MAX_STORIES_PER_USER;
 
-      {showAddButton && (
+  const ringClass = !hasActiveStory
+    ? 'border border-white/15 p-[2px]'
+    : hasUnviewed
+      ? 'bg-gradient-to-tr from-[#ECA413] via-[#F59E0B] to-[#D97706] p-[2.5px]'
+      : 'bg-neutral-600/70 p-[2px]';
+
+  return (
+    <div className="flex flex-col items-center gap-1.5 shrink-0 w-[72px]">
+      <div className="relative">
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onAddPress?.();
-          }}
-          aria-label="Adicionar novo Story"
-          data-testid="story-add-button"
-          className="absolute -bottom-2 -right-2 min-w-[44px] min-h-[44px] flex items-end justify-end p-1.5 cursor-pointer z-20 active:scale-90 transition-transform"
+          aria-label={
+            isMe
+              ? hasActiveStory
+                ? 'Visualizar meu status'
+                : 'Adicionar status'
+              : `Ver status de ${username}`
+          }
+          onClick={onPress}
+          className={`w-[64px] h-[64px] rounded-full ${ringClass} transition-transform active:scale-95 flex items-center justify-center`}
         >
-          <span className="bg-[#ECA413] w-6 h-6 rounded-full border-[3px] border-background-dark flex items-center justify-center shadow-lg">
-            <span className="material-icons text-background-dark text-[16px] font-black leading-none">
-              add
-            </span>
-          </span>
+          <div className="w-full h-full rounded-full bg-[#0F0A05] p-[2px] overflow-hidden">
+            <img
+              src={avatarUrl}
+              alt={isMe ? 'Meu Status' : username}
+              className="w-full h-full rounded-full object-cover bg-neutral-800"
+            />
+          </div>
         </button>
-      )}
-    </div>
 
-    <button
-      type="button"
-      onClick={onProfilePress}
-      aria-label={isMe ? 'Meu Status' : `Perfil de ${story.username}`}
-      className={`text-[10px] font-bold tracking-tight cursor-pointer hover:underline ${
-        story.hasNew ? 'text-white' : 'opacity-40 text-white'
-      }`}
-    >
-      {isMe ? 'Meu Status' : story.username}
-    </button>
-  </div>
-);
+        {canAddMore && onAddPress && (
+          <button
+            type="button"
+            aria-label="Publicar novo status"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAddPress();
+            }}
+            className="absolute -bottom-1 -right-1 min-w-[28px] min-h-[28px] w-7 h-7 rounded-full bg-[#ECA413] text-[#0F0A05] border-2 border-[#0F0A05] flex items-center justify-center shadow-lg active:scale-90 transition-transform"
+          >
+            <span className="material-icons text-[16px] font-black leading-none">add</span>
+          </button>
+        )}
+      </div>
+
+      <span className="text-[11px] font-bold text-white/80 truncate max-w-[70px] text-center">
+        {isMe ? 'Meu Status' : username.replace(/^@/, '')}
+      </span>
+    </div>
+  );
+};

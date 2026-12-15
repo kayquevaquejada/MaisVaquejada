@@ -6,15 +6,17 @@ import path from 'node:path';
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-test('BUG-008: modules/share e social/components/StoryBar+StoryViewer existem e são importáveis', () => {
+test('BUG-008: modules/share, social/components/StoryBar e novos módulos features/stories + features/feed-post existem', () => {
   assert.equal(fs.existsSync(path.join(root, 'modules/share/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'modules/share/share-vaquejada.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'social/components/StoryBar.tsx')), true);
   assert.equal(fs.existsSync(path.join(root, 'social/components/StoryViewer.tsx')), true);
-  assert.equal(fs.existsSync(path.join(root, 'views/MediaCreationView.tsx')), true);
+  assert.equal(fs.existsSync(path.join(root, 'features/stories/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'features/feed-post/index.ts')), true);
+  assert.equal(fs.existsSync(path.join(root, 'views/MediaCreationView.tsx')), false);
 
   const appTsx = read('App.tsx');
-  assert.match(appTsx, /import MediaCreationView from '\.\/views\/MediaCreationView'/);
+  assert.doesNotMatch(appTsx, /MediaCreationView/);
 });
 
 test('BUG-009: ResultDetailView recebe user via props e App.tsx repassa user', () => {
@@ -33,12 +35,15 @@ test('BUG-010: SettingsView importa PushPermissionManager antes de utilizá-lo',
   assert.match(settings, /PushPermissionManager\.requestPermission\(user\.id\)/);
 });
 
-test('BUG-011: SocialService.postStory usa bucket vaquejadas e extrai publicUrl corretamente (Supabase v2)', () => {
-  const service = read('social/services/SocialService.ts');
-  assert.doesNotMatch(service, /storage\s*\n?\s*\.from\('stories'\)/);
-  assert.doesNotMatch(service, /const \{ publicURL \}/);
-  assert.match(service, /\.from\('vaquejadas'\)/);
-  assert.match(service, /const \{ data: \{ publicUrl \} \}/);
+test('BUG-011: módulos Story/Post e Edge Functions usam bucket vaquejadas (50 MB) e URL assinada gerada no servidor', () => {
+  const mediaVal = read('supabase/functions/_shared/mediaValidation.ts');
+  assert.match(mediaVal, /export const VAQUEJADAS_BUCKET = 'vaquejadas'/);
+  assert.match(mediaVal, /50 \* 1024 \* 1024/);
+
+  const mediaUploadFn = read('supabase/functions/media-upload/index.ts');
+  assert.match(mediaUploadFn, /createSignedUploadUrl/);
+  assert.match(mediaUploadFn, /getPublicUrl/);
+  assert.doesNotMatch(mediaUploadFn, /publicURL/);
 });
 
 test('BUG-012: SettingsView upload de avatar usa bucket vaquejadas, compressImage, ArrayBuffer e cache-buster', () => {
@@ -50,12 +55,17 @@ test('BUG-012: SettingsView upload de avatar usa bucket vaquejadas, compressImag
   assert.match(settings, /\?t=\$\{Date\.now\(\)\}/);
 });
 
-test('BUG-013: EventModal e StoryViewer não mascaram erros de imagem com via.placeholder.com', () => {
+test('BUG-013: EventModal, PostCard e StoryViewers não mascaram erros de imagem com via.placeholder.com', () => {
   const eventModal = read('components/EventModal.tsx');
-  const storyViewer = read('social/components/StoryViewer.tsx');
+  const storyViewerAd = read('social/components/StoryViewer.tsx');
+  const storyViewerV2 = read('features/stories/components/StoryViewer.tsx');
+  const postCard = read('social/components/PostCard.tsx');
   assert.doesNotMatch(eventModal, /via\.placeholder\.com/);
-  assert.doesNotMatch(storyViewer, /via\.placeholder\.com/);
+  assert.doesNotMatch(storyViewerAd, /via\.placeholder\.com/);
+  assert.doesNotMatch(storyViewerV2, /via\.placeholder\.com/);
+  assert.doesNotMatch(postCard, /via\.placeholder\.com/);
   assert.match(eventModal, /imgError/);
+  assert.match(postCard, /imgError/);
 });
 
 test('BUG-014: StoryViewer mantém stopPropagation no footer para não fechar/avançar story ao digitar', () => {
@@ -147,18 +157,19 @@ test('BUG-021: compartilhamento profissional +Vaquejada sem capacitor://localhos
   assert.match(loginModal, /isSharedLock/);
 });
 
-test('BUG-022: módulos isolados features/stories, features/feed-post e shared ligados sem useToast ilegal no StoryBar', () => {
+test('BUG-022: módulos reconstruídos features/stories, features/feed-post e shared/media ligados sem useToast ilegal no StoryBar', () => {
   const storyBar = read('social/components/StoryBar.tsx');
   assert.doesNotMatch(storyBar, /useToast\(/);
   assert.doesNotMatch(storyBar, /captureAndPostStory/);
-  assert.match(storyBar, /import \{ StoryRing \} from '\.\.\/\.\.\/features\/stories'/);
+  assert.match(storyBar, /import \{ StoryGroup, StoryRing \} from '\.\.\/\.\.\/features\/stories'/);
 
   const feedScreen = read('social/screens/SocialFeedScreen.tsx');
-  assert.match(feedScreen, /StoryCameraScreen/);
-  assert.match(feedScreen, /StoryViewerScreen/);
-  assert.match(feedScreen, /NewPostScreen/);
-  assert.match(feedScreen, /handleOpenIsolatedStoryFlow/);
-  assert.match(feedScreen, /handleOpenIsolatedFeedPostFlow/);
+  assert.match(feedScreen, /StoryCamera/);
+  assert.match(feedScreen, /StoryViewer as FeatureStoryViewer/);
+  assert.match(feedScreen, /PostComposer/);
+  assert.match(feedScreen, /UploadProgress/);
+  assert.match(feedScreen, /handleOpenStoryFlow/);
+  assert.match(feedScreen, /handleOpenFeedPostFlow/);
 
   const manifest = read('android/app/src/main/AndroidManifest.xml');
   assert.match(manifest, /android\.permission\.READ_MEDIA_IMAGES/);
@@ -168,34 +179,29 @@ test('BUG-022: módulos isolados features/stories, features/feed-post e shared l
   assert.equal(fs.existsSync(path.join(root, 'features/feed-post/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'shared/permissions/index.ts')), true);
   assert.equal(fs.existsSync(path.join(root, 'shared/media/index.ts')), true);
-  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261210_stories_feed_isolation_security.sql')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261215_01_stories_feed_v2_schema.sql')), true);
+  assert.equal(fs.existsSync(path.join(root, 'supabase/migrations/20261215_02_stories_cleanup_cron.sql')), true);
 });
 
-test('BUG-023: módulo isolado features/media-editor integrado ao Story e Feed com filtros, texto, localização e remoção EXIF', () => {
-  assert.equal(fs.existsSync(path.join(root, 'features/media-editor/index.ts')), true);
-  assert.equal(fs.existsSync(path.join(root, 'features/media-editor/screens/MediaEditorScreen.tsx')), true);
+test('BUG-023: editor compartilhado shared/media integrado ao Story e Feed com filtros, texto, localização e remoção EXIF', () => {
+  assert.equal(fs.existsSync(path.join(root, 'shared/media/MediaEditor.tsx')), true);
 
-  const filtersCfg = read('features/media-editor/config/filters.config.ts');
-  for (const name of ['Original', 'Sertão', 'Pôr do sol', 'Couro', 'Vivo', 'P&B', 'Cinema', 'Suave', 'Noite', 'Poeira']) {
-    assert.match(filtersCfg, new RegExp(name.replace('&', '\\&')));
+  const constants = read('shared/media/constants.ts');
+  for (const name of ['Normal', 'Vívido', 'P\\&B', 'Sépia', 'Quente', 'Frio', 'Contraste']) {
+    assert.match(constants, new RegExp(name));
   }
 
-  const fontsCfg = read('features/media-editor/config/fonts.config.ts');
-  assert.match(fontsCfg, /@fontsource\/outfit/);
-  assert.match(fontsCfg, /@fontsource\/rye/);
-  assert.match(fontsCfg, /@fontsource\/caveat/);
+  const storyEditor = read('features/stories/components/StoryEditor.tsx');
+  assert.match(storyEditor, /<MediaEditor/);
+  assert.match(storyEditor, /mode="story"/);
 
-  const storyCam = read('features/stories/screens/StoryCameraScreen.tsx');
-  assert.match(storyCam, /<MediaEditorScreen/);
-  assert.match(storyCam, /mode="story"/);
+  const postEditor = read('features/feed-post/components/PostEditor.tsx');
+  assert.match(postEditor, /<MediaEditor/);
+  assert.match(postEditor, /mode="feed"/);
 
-  const newPost = read('features/feed-post/screens/NewPostScreen.tsx');
-  assert.match(newPost, /<MediaEditorScreen/);
-  assert.match(newPost, /mode="feed"/);
-
-  const permSvc = read('shared/permissions/permissionService.ts');
-  assert.match(permSvc, /'location'/);
-  assert.match(permSvc, /Geolocation/);
+  const perms = read('shared/media/permissions.ts');
+  assert.match(perms, /'location'/);
+  assert.match(perms, /Geolocation/);
 
   const twCfg = read('tailwind.config.js');
   assert.match(twCfg, /\.\/features\/\*\*\//);

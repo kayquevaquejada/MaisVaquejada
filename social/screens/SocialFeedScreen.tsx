@@ -20,13 +20,21 @@ import { SocialService } from '../services/SocialService';
 import { useCall } from '../../context/CallContext';
 import GuestCTA from '../../components/GuestCTA';
 import {
-  StoryCameraScreen,
-  StoryViewerScreen,
-  useActiveStories,
+  StoryCamera,
+  StoryGroup,
   StoryMediaItem,
+  StoryViewer as FeatureStoryViewer,
+  useCameraPermission,
+  useStoriesFeed,
 } from '../../features/stories';
-import { NewPostScreen, PublishedFeedPost } from '../../features/feed-post';
-import { ToastBanner, ToastBannerState } from '../../shared/components/ToastBanner';
+import {
+  PostComposer,
+  postService,
+  PublishedPostItem,
+  UploadProgress,
+  usePostUpload,
+} from '../../features/feed-post';
+import { PermissionExplainerModal } from '../../shared/media';
 
 
 interface SocialFeedScreenProps {
@@ -35,11 +43,29 @@ interface SocialFeedScreenProps {
 }
 
 const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreation: _onMediaCreation }) => {
-  const { posts, stories, loading, isRefreshing, error, refresh, setPosts } = useFeed(user?.id);
-  const { activeStories, prependMyStoryOptimistic, reloadActiveStories } = useActiveStories();
+  const { posts, loading, isRefreshing, error, refresh, setPosts } = useFeed(user?.id);
+  const {
+    storyGroups,
+    loading: storiesLoading,
+    reloadStories,
+    addPublishedStoryOptimistic,
+    markItemViewedOptimistic,
+    removeStoryOptimistic,
+  } = useStoriesFeed(user?.id);
+  const cameraPerm = useCameraPermission();
   const [isStoryCameraOpen, setIsStoryCameraOpen] = useState(false);
-  const [isNewPostOpen, setIsNewPostOpen] = useState(false);
-  const [socialToast, setSocialToast] = useState<ToastBannerState | null>(null);
+  const [isPostComposerOpen, setIsPostComposerOpen] = useState(false);
+  const [socialToast, setSocialToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const { uploadState, startBackgroundUpload, retryLastUpload, discardFailedUpload } = usePostUpload(
+    (created: PublishedPostItem) => {
+      setPosts((prev) => [created, ...prev]);
+      setSocialToast({ message: 'Publicação enviada para o Feed!', type: 'success' });
+      if (feedContainerRef.current) {
+        feedContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      refresh();
+    }
+  );
   const { notifications, unreadCount, markAsRead } = useNotifications(user?.id);
   const { likedPosts, likeCounts, toggleLike, commentsMap, commentCounts, loadComments, postComment, commentLoading, initFromFeed } = useSocialInteractions(user);
   const { conversations, activeMessages, fetchConversations, fetchMessages, sendMessage } = useDMs(user);
@@ -113,31 +139,65 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   }, [isNotificationsOpen, isDMScreenOpen, activeChatPartnetId, user?.id]);
 
   // Derived stories to include active sponsored placements
-  const effectiveStories = activeStories ?? stories;
-  const mixedStories = React.useMemo(() => {
-    return injectStoryAds(effectiveStories).map((item: any) => {
+  const mixedStoryGroups = React.useMemo<StoryGroup[]>(() => {
+    return injectStoryAds(storyGroups).map((item: any) => {
       if (item.isAd) {
         return {
-          id: `ad-${item.campaign.id}`,
+          userId: `ad-${item.campaign.id}`,
           username: item.campaign.advertiser_name,
-          avatar: item.campaign.advertiser_logo_url || item.campaign.main_media_url,
-          hasNew: true,
+          avatarUrl: item.campaign.advertiser_logo_url || item.campaign.main_media_url,
+          hasUnviewed: true,
+          latestCreatedAt: item.campaign.created_at || new Date().toISOString(),
           isAd: true,
           campaign: item.campaign,
           items: [
             {
               id: item.campaign.id,
-              url: item.campaign.main_media_url,
-              type: item.campaign.media_type || 'image',
-              created_at: item.campaign.created_at,
-              duration: 5000,
-            }
-          ]
+              userId: `ad-${item.campaign.id}`,
+              mediaUrl: item.campaign.main_media_url,
+              mediaType: item.campaign.media_type === 'video' ? 'video' : 'image',
+              durationSeconds: 5,
+              width: null,
+              height: null,
+              storagePath: null,
+              filterId: 'normal',
+              overlays: [],
+              location: null,
+              createdAt: item.campaign.created_at || new Date().toISOString(),
+              expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+              viewsCount: 0,
+              isActive: true,
+              isViewed: false,
+            },
+          ],
         };
       }
-      return item;
+      return item as StoryGroup;
     });
-  }, [effectiveStories, injectStoryAds]);
+  }, [storyGroups, injectStoryAds]);
+
+  const mixedLegacyStoriesForAds = React.useMemo(() => {
+    return mixedStoryGroups.map((g) => ({
+      id: g.userId,
+      username: g.username,
+      avatar: g.avatarUrl,
+      hasNew: g.hasUnviewed,
+      isAd: g.isAd,
+      campaign: g.campaign,
+      items: g.items.map((it) => ({
+        id: it.id,
+        url: it.mediaUrl,
+        type: it.mediaType,
+        duration: it.durationSeconds * 1000,
+        created_at: it.createdAt,
+      })),
+    }));
+  }, [mixedStoryGroups]);
+
+  const realStoryGroupsOnly = React.useMemo(
+    () => mixedStoryGroups.filter((g) => !g.isAd),
+    [mixedStoryGroups]
+  );
 
   const handleOpenStory = (index: number) => {
     if (feedContainerRef.current) {
@@ -228,9 +288,10 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   const handleDeletePost = async () => {
     if (!optionsPost || !confirm('Tem certeza que deseja excluir esta postagem permanentemente?')) return;
     try {
-      await SocialService.deletePost(optionsPost.id);
+      await postService.deletePost(optionsPost.id);
+      setPosts((prev) => prev.filter((p) => p.id !== optionsPost.id));
       setOptionsPost(null);
-      refresh(); // Refresh feed after delete
+      setSocialToast({ message: 'Publicação excluída.', type: 'info' });
     } catch (err: any) {
       console.error('Erro ao excluir post:', err);
       alert('Erro ao excluir: ' + (err.message || 'Erro desconhecido'));
@@ -240,11 +301,12 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   const handleDeleteStory = async (storyId: string) => {
     try {
       await SocialService.deleteStory(storyId);
+      removeStoryOptimistic(storyId);
       setActiveStoryIndex(null);
-      await Promise.all([reloadActiveStories(), refresh()]);
-      setSocialToast({ message: 'Story excluído.', type: 'info' });
+      await reloadStories();
+      setSocialToast({ message: 'Status excluído.', type: 'info' });
     } catch (err: any) {
-      setSocialToast({ message: 'Erro ao excluir story: ' + (err?.message || 'tente novamente'), type: 'error' });
+      setSocialToast({ message: 'Erro ao excluir status: ' + (err?.message || 'tente novamente'), type: 'error' });
     }
   };
 
@@ -252,14 +314,17 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
     if (!optionsPost) return;
     setSavingEdit(true);
     try {
-      const { error } = await supabase.from('posts').update({
-        caption: editCaption,
-        location: editLocation
-      }).eq('id', optionsPost.id);
-      if (error) throw error;
+      const updated = await postService.updatePost(optionsPost.id, editCaption, editLocation);
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === optionsPost.id
+            ? { ...p, caption: updated.caption, location: updated.location, hashtags: updated.hashtags }
+            : p
+        )
+      );
       setIsEditing(false);
       setOptionsPost(null);
-      refresh(); // Refresh feed to show changes
+      setSocialToast({ message: 'Publicação atualizada!', type: 'success' });
     } catch (err: any) {
       alert('Erro ao atualizar: ' + err.message);
     } finally {
@@ -302,45 +367,53 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
   const activePostForComments = posts.find(p => p.id === activeCommentPostId);
   const activePartner = conversations.find(c => c.other_user_id === activeChatPartnetId) || searchResults.find(r => r.id === activeChatPartnetId);
 
-  const handleOpenIsolatedStoryFlow = () => {
+  const handleOpenStoryFlow = () => {
     if (!user?.id) {
       window.dispatchEvent(new CustomEvent('arena_show_login'));
       return;
     }
-    setIsStoryCameraOpen(true);
+    void cameraPerm.openWithPermissionCheck(() => setIsStoryCameraOpen(true));
   };
 
-  const handleOpenIsolatedFeedPostFlow = () => {
+  const handleOpenFeedPostFlow = () => {
     if (!user?.id) {
       window.dispatchEvent(new CustomEvent('arena_show_login'));
       return;
     }
-    setIsNewPostOpen(true);
+    setIsPostComposerOpen(true);
   };
 
   const handleStoryPublished = (created: StoryMediaItem) => {
     setIsStoryCameraOpen(false);
     if (user?.id) {
-      prependMyStoryOptimistic(user, created);
+      addPublishedStoryOptimistic(
+        {
+          userId: user.id,
+          username: user.username,
+          name: user.name,
+          avatarUrl: user.avatar_url,
+        },
+        created
+      );
     }
-    setSocialToast({ message: 'Story publicado com sucesso! Visível por 24h.', type: 'success' });
-    reloadActiveStories();
-    refresh();
-  };
-
-  const handleFeedPostPublished = (created: PublishedFeedPost) => {
-    setIsNewPostOpen(false);
-    setPosts((prev) => [created as any, ...prev]);
-    setSocialToast({ message: 'Publicação enviada para o Feed!', type: 'success' });
-    if (feedContainerRef.current) {
-      feedContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-    refresh();
+    setSocialToast({ message: 'Status publicado! Visível por 24h.', type: 'success' });
+    void reloadStories();
   };
 
   return (
     <div ref={feedContainerRef} className="flex-1 bg-background-dark overflow-y-auto font-display relative">
-      <ToastBanner toast={socialToast} onDismiss={() => setSocialToast(null)} />
+      {socialToast && (
+        <div
+          onClick={() => setSocialToast(null)}
+          className={`fixed top-14 left-1/2 -translate-x-1/2 z-[1500] px-4 py-2.5 rounded-2xl border text-xs font-black shadow-xl backdrop-blur-md cursor-pointer ${
+            socialToast.type === 'error'
+              ? 'bg-red-950/90 border-red-400/40 text-red-100'
+              : 'bg-[#1A1108]/95 border-[#ECA413]/45 text-white'
+          }`}
+        >
+          {socialToast.message}
+        </div>
+      )}
       {/* Header */}
       <header className="flex justify-between items-center px-4 py-3 sticky top-0 z-50 bg-background-dark/95 backdrop-blur-md border-b border-white/5">
         <div className="flex flex-col">
@@ -357,7 +430,7 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
           <button 
             className="w-10 h-10 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full bg-white/5 active:scale-90 transition-all" 
             aria-label="Criar publicação no Feed"
-            onClick={handleOpenIsolatedFeedPostFlow}
+            onClick={handleOpenFeedPostFlow}
           >
             <span className="material-icons text-2xl text-white">add</span>
           </button>
@@ -383,14 +456,20 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
 
       {/* Stories */}
       <StoryBar 
-        stories={mixedStories} 
+        groups={mixedStoryGroups}
+        loading={storiesLoading}
         user={user} 
-        onMePress={handleOpenIsolatedStoryFlow} 
-        onStoryPress={handleOpenStory} 
-        onProfilePress={navigateToProfile}
+        onMePress={handleOpenStoryFlow} 
+        onStoryPress={handleOpenStory}
       />
 
       <GuestCTA user={user} />
+
+      <UploadProgress
+        state={uploadState}
+        onRetry={retryLastUpload}
+        onDiscard={discardFailedUpload}
+      />
 
       {/* Feed */}
       <main className="pb-40">
@@ -443,9 +522,9 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
       </main>
 
       {/* Overlays */}
-      {activeStoryIndex !== null && mixedStories[activeStoryIndex]?.isAd && (
+      {activeStoryIndex !== null && mixedStoryGroups[activeStoryIndex]?.isAd && (
         <StoryViewer 
-          stories={mixedStories} 
+          stories={mixedLegacyStoriesForAds} 
           initialUserIndex={activeStoryIndex} 
           onClose={handleCloseStory}
           onNavigateToProfile={navigateToProfile}
@@ -471,33 +550,56 @@ const SocialFeedScreen: React.FC<SocialFeedScreenProps> = ({ user, onMediaCreati
         />
       )}
 
-      {activeStoryIndex !== null && !mixedStories[activeStoryIndex]?.isAd && (
-        <StoryViewerScreen
-          stories={mixedStories}
-          initialUserIndex={activeStoryIndex}
+      {activeStoryIndex !== null && !mixedStoryGroups[activeStoryIndex]?.isAd && (
+        <FeatureStoryViewer
+          groups={realStoryGroupsOnly}
+          initialGroupIndex={Math.max(
+            0,
+            realStoryGroupsOnly.findIndex(
+              (g) => g.userId === mixedStoryGroups[activeStoryIndex]?.userId
+            )
+          )}
           currentUserId={user?.id}
           onClose={handleCloseStory}
+          onViewed={markItemViewedOptimistic}
           onNavigateToProfile={navigateToProfile}
-          onDelete={handleDeleteStory}
-          onAddMore={() => {
-            handleCloseStory();
-            handleOpenIsolatedStoryFlow();
+          onDeleteStory={handleDeleteStory}
+          onSendReply={async (targetUserId, mediaUrl, text) => {
+            const payload = JSON.stringify({
+              type: 'story_reply',
+              mediaUrl,
+              text,
+              username: user?.username || 'vaqueiro',
+            });
+            await sendMessage(targetUserId, payload);
+            setSocialToast({ message: 'Resposta enviada!', type: 'success' });
           }}
         />
       )}
 
-      <StoryCameraScreen
+      <StoryCamera
         isOpen={isStoryCameraOpen}
-        user={user}
+        micMissingForVideo={cameraPerm.micMissingForVideo}
         onClose={() => setIsStoryCameraOpen(false)}
         onPublished={handleStoryPublished}
       />
 
-      <NewPostScreen
-        isOpen={isNewPostOpen}
-        user={user}
-        onClose={() => setIsNewPostOpen(false)}
-        onPublished={handleFeedPostPublished}
+      <PermissionExplainerModal
+        isOpen={cameraPerm.explainerOpen}
+        kind={cameraPerm.explainerKind}
+        status={cameraPerm.explainerStatus}
+        requesting={cameraPerm.requesting}
+        title="Acessar câmera e microfone"
+        description="Para postar no seu status precisamos acessar a câmera e o microfone."
+        onAllow={() => void cameraPerm.confirmAllow()}
+        onOpenSettings={cameraPerm.openSettings}
+        onClose={cameraPerm.dismissExplainer}
+      />
+
+      <PostComposer
+        isOpen={isPostComposerOpen}
+        onClose={() => setIsPostComposerOpen(false)}
+        onSubmitBackground={startBackgroundUpload}
       />
 
       {isNotificationsOpen && (

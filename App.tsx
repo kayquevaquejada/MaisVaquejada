@@ -15,7 +15,6 @@ import MarketplaceView from './views/MarketView';
 import NewsView from './views/NewsView';
 import ProfileView from './views/ProfileView';
 import StoreDetailView from './views/StoreDetailView';
-import MediaCreationView from './views/MediaCreationView';
 import SettingsView from './views/SettingsView';
 import AdminView from './views/AdminView';
 import AdminUsersView from './views/AdminUsersView';
@@ -249,14 +248,7 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
     case View.COMPLETE_PROFILE:
       return <CompleteProfileView user={user} onComplete={() => user && fetchProfile(user.id)} onLogout={handleLogout} />;
     case View.SOCIAL:
-      return <SocialFeedView user={user} onMediaCreation={(mode) => {
-        if (!user) {
-          window.dispatchEvent(new CustomEvent('arena_show_login'));
-          return;
-        }
-        setMediaCreationMode(mode);
-        setCurrentView(View.MEDIA_CREATION);
-      }} />;
+      return <SocialFeedView user={user} onMediaCreation={() => setCurrentView(View.SOCIAL)} />;
     case View.EVENTS:
       return <EventsView user={user} onLoginPrompt={() => setCurrentView(View.LOGIN)} />;
     case View.NEWS:
@@ -266,7 +258,7 @@ const ViewRenderer: React.FC<ViewRendererProps> = ({
     case View.PROFILE:
       return <ProfileView user={user} targetUsername={profileUsername} onLogout={handleLogout} onAdminView={() => setCurrentView(View.ADMIN)} onSettingsView={() => setCurrentView(View.SETTINGS)} onProfileUpdate={() => user && fetchProfile(user.id)} />;
     case View.MEDIA_CREATION:
-      return <MediaCreationView user={user} onClose={() => setCurrentView(View.SOCIAL)} onSuccess={() => setCurrentView(View.SOCIAL)} initialMode={mediaCreationMode} />;
+      return <SocialFeedView user={user} onMediaCreation={() => setCurrentView(View.SOCIAL)} />;
     case View.SETTINGS:
       return <SettingsView user={user} onBack={() => setCurrentView(View.PROFILE)} onLogout={handleLogout} onAdminView={() => setCurrentView(View.ADMIN)} onProfileUpdate={() => user && fetchProfile(user.id)} />;
     case View.ADMIN:

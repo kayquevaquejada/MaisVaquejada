@@ -1,72 +1,89 @@
 import React from 'react';
-import { StoryRing } from '../../features/stories';
-import { Story } from '../types';
+import { StoryGroup, StoryRing } from '../../features/stories';
 
-const MAX_STORIES_PER_USER = 5;
+export interface StoryBarEntry {
+  userId: string;
+  username: string;
+  avatarUrl: string;
+  hasUnviewed: boolean;
+  itemsCount: number;
+  isAd?: boolean;
+}
 
 interface StoryBarProps {
-  stories: Story[];
-  user: any;
+  groups: StoryGroup[];
+  loading?: boolean;
+  user: {
+    id?: string;
+    username?: string;
+    name?: string;
+    avatar_url?: string;
+  } | null;
   onMePress: () => void;
   onStoryPress: (index: number) => void;
-  onProfilePress: (username: string) => void;
 }
 
 export const StoryBar: React.FC<StoryBarProps> = ({
-  stories,
+  groups,
+  loading = false,
   user,
   onMePress,
   onStoryPress,
-  onProfilePress,
 }) => {
-  const myStoryIndex = stories.findIndex((s) => Boolean(user?.id) && s.id === user.id);
-  const myActiveStory = myStoryIndex >= 0 ? stories[myStoryIndex] : undefined;
-  const myStoryCount = myActiveStory?.items?.length || 0;
-  const canAddMore = myStoryCount < MAX_STORIES_PER_USER;
+  const myIndex = groups.findIndex(
+    (g) => !g.isAd && Boolean(user?.id) && g.userId === user?.id
+  );
+  const myGroup = myIndex >= 0 ? groups[myIndex] : undefined;
+  const myAvatar =
+    user?.avatar_url ||
+    `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.name || user?.username || 'Vaqueiro')}&background=random`;
 
-  const meStory: Story = {
-    id: user?.id || 'me',
-    username: user?.username || 'meu-perfil',
-    avatar:
-      user?.avatar_url ||
-      `https://ui-avatars.com/api/?name=${user?.name || 'User'}&background=random`,
-    items: myActiveStory?.items || [],
-    hasNew: Boolean(myActiveStory && myStoryCount > 0),
-  };
-
-  const handleAvatarPress = () => {
-    if (meStory.hasNew && myStoryIndex >= 0) {
-      onStoryPress(myStoryIndex);
-      return;
-    }
-    onMePress();
-  };
-
-  const handleAddPress = () => {
-    if (canAddMore) {
-      onMePress();
-    }
-  };
+  if (loading && groups.length === 0) {
+    return (
+      <div className="py-4 overflow-x-auto hide-scrollbar whitespace-nowrap border-b border-white/5">
+        <div className="flex gap-4 px-6">
+          {[0, 1, 2, 3].map((n) => (
+            <div key={n} className="flex flex-col items-center gap-1.5 w-[72px] shrink-0">
+              <div className="w-[64px] h-[64px] rounded-full bg-white/10 animate-pulse" />
+              <div className="w-12 h-2.5 rounded-full bg-white/10 animate-pulse" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="py-4 overflow-x-auto hide-scrollbar whitespace-nowrap border-b border-white/5">
       <div className="flex gap-4 px-6">
         <StoryRing
-          story={meStory}
           isMe
-          showAddButton={canAddMore}
-          onPress={handleAvatarPress}
-          onAddPress={handleAddPress}
-          onProfilePress={() => onProfilePress(meStory.username)}
+          username={user?.username || 'Meu Status'}
+          avatarUrl={myAvatar}
+          hasActiveStory={Boolean(myGroup && myGroup.items.length > 0)}
+          hasUnviewed={Boolean(myGroup?.hasUnviewed)}
+          activeCount={myGroup?.items.length || 0}
+          onPress={() => {
+            if (myGroup && myGroup.items.length > 0 && myIndex >= 0) {
+              onStoryPress(myIndex);
+            } else {
+              onMePress();
+            }
+          }}
+          onAddPress={onMePress}
         />
-        {stories
-          .filter((s) => s.id !== user?.id && s.items && s.items.length > 0)
-          .map((story) => (
+
+        {groups
+          .map((group, index) => ({ group, index }))
+          .filter(({ group }) => group.isAd || (group.userId !== user?.id && group.items.length > 0))
+          .map(({ group, index }) => (
             <StoryRing
-              key={story.id}
-              story={story}
-              onPress={() => onStoryPress(stories.indexOf(story))}
-              onProfilePress={() => onProfilePress(story.username)}
+              key={group.userId}
+              username={group.username}
+              avatarUrl={group.avatarUrl}
+              hasActiveStory
+              hasUnviewed={group.hasUnviewed}
+              onPress={() => onStoryPress(index)}
             />
           ))}
       </div>
